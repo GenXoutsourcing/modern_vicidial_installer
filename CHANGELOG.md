@@ -11,6 +11,18 @@ the sign-in page). Tag releases as `v<version>` on this repo.
 
 ## Unreleased
 
+- **Role installer: private-network clusters** (for the Quintessa 15-server
+  build, not yet run on a server). `VICIDIAL_SERVER_IP` sets the address used
+  as `servers.server_ip` (conferences, phones, astguiclient.conf, IAX peers,
+  ViciWhite) instead of the first `hostname -I` address. It must exist on a
+  local interface. `VICIDIAL_EXTERNAL_IP` (already read, until now only stored
+  in the `vicibox` table) now also feeds PJSIP `external_media_address` /
+  `external_signaling_address`. When the two differ, the server's row gets
+  `external_server_ip` = public IP and `external_web_socket_url` =
+  `web_socket_url`, and the public IP is added to ViciWhite. Unset = old
+  behaviour. Joins: answer the DB-host prompt with the primary's private IP.
+  `phones.use_external_server_ip` stays `N`.
+
 - **Role installer: three cluster-build fixes** (found reviewing the Fusco
   5-server build, not yet run on a server):
   - A NEW-system (primary DB) install now asks up front which SVN revision to
