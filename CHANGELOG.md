@@ -45,8 +45,25 @@ the sign-in page). Tag releases as `v<version>` on this repo.
   - Redirect countdown is 10 s (was 30) with a "Continue to sign in" link;
     the default redirect is off until the installer sets it (it pointed at a
     placeholder domain).
-  - Not ported: the one-link sign-in on the load balancer and the
-    webphone-port (8089) gate.
+  - Not ported: the webphone-port (8089) gate.
+
+- **One-link sign-in** (stacks on the DynPortal hardening above; ported from GenX
+  Switch V1). The :446 portal gets a GenX Contact Center sign-in page
+  (`dynportal-genx/index.php` + `signin.php`): agent/admin, user and password, then it
+  waits until the firewall admits the IP and sends the user to the real sign-in.
+  **Users still type the password twice** (portal, then the VICIdial/GenX sign-in);
+  single sign-in would need a server-side hand-off endpoint (see README).
+  - Role installer: writes the hand-off targets (`inc/genx-signin.inc.php`; `INSTALL_GENX_UI`
+    picks `/genx/...` or the classic pages; `GENX_PORTAL_AGENT_URL`/`GENX_PORTAL_ADMIN_URL`
+    override), and `GENX_LB_PRIVATE_IP` writes mod_remoteip for agent boxes behind an LB.
+    `viciportal-ssl.conf` serves `index.php`/`signin.php` next to `valid8.php`.
+  - New `tools/install-agent-lb.sh` (renders the Quintessa agent LB's HAProxy config;
+    `--local-portal`, `--login-fqdn <fqdn>` = the login name, a parameter; `--render` needs no
+    root), `tools/install-lb-portal.sh` (portal on the LB, firewall zone `genxwl` with 443 -> 446
+    for non-whitelisted IPs, check, rollbacks) and `tools/test-install-agent-lb.sh`.
+    Runbook for an existing cluster (Quintessa worked example): README, "One-link sign-in".
+  - Not run on a server: no real install, and no `php -l` (no PHP on the build PC). Nothing
+    reaches an existing box until someone runs the tools there.
 
 - **Role installer: non-dialers get no balance dialing.** Servers without the
   telephony role (primary DB, replicas, web, LB, api, archive) are now

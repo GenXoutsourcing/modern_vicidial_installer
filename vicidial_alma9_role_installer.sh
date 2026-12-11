@@ -54,6 +54,13 @@ MYSQL_SLAVE_SERVER_ID="${MYSQL_SLAVE_SERVER_ID:-2}"
 RECORDINGS_STORAGE="${RECORDINGS_STORAGE:-local}"
 RECORDINGS_FTP_LAYOUT="${RECORDINGS_FTP_LAYOUT:-dated}"
 WEB_IS_SOUND_SERVER="${WEB_IS_SOUND_SERVER:-yes}"
+# Agent web boxes behind an HAProxy agent LB: the LB private IP(s) (space/comma list) allowed to set X-Forwarded-For, and the
+# LB FQDN agents sign in on (used for the one-link sign-in agent target). Both empty = not behind an LB.
+GENX_LB_PRIVATE_IP="${GENX_LB_PRIVATE_IP:-}"
+GENX_PUBLIC_HOST="${GENX_PUBLIC_HOST:-}"
+# One-link sign-in (:446 index.php) hand-off URLs; empty = per INSTALL_GENX_UI, see write_genx_signin_targets.
+GENX_PORTAL_AGENT_URL="${GENX_PORTAL_AGENT_URL:-}"
+GENX_PORTAL_ADMIN_URL="${GENX_PORTAL_ADMIN_URL:-}"
 INSTALL_GENX_UI="${INSTALL_GENX_UI:-yes}"
 ARCHIVE_RETENTION_DAYS="${ARCHIVE_RETENTION_DAYS:-0}"
 EXTRA_WHITELIST_IPS="${EXTRA_WHITELIST_IPS:-}"
@@ -1014,6 +1021,73 @@ WHERE NOT EXISTS (SELECT 1 FROM vicidial_ip_list_entries WHERE ip_list_id='ViciW
 EXTIP
 }
 
+# One-link sign-in (dynportal index.php/signin.php): where the page hands agents and admins over after the network
+# check. Targets are written to inc/genx-signin.inc.php; without that file signin.php falls back to
+# $PORTAL_redirecturl. Users still type their VICIdial password a second time on the target (no single sign-on).
+#   INSTALL_GENX_UI=yes -> agents https://<host>/genx/agent, admins https://<DOMAINNAME>/genx/
+#   otherwise           -> agents https://<host>/agc/vicidial.php, admins https://<DOMAINNAME>/vicidial/welcome.php
+# <host> = GENX_PUBLIC_HOST (the agent LB FQDN on agent web boxes behind an LB) or DOMAINNAME.
+# GENX_PORTAL_AGENT_URL / GENX_PORTAL_ADMIN_URL override (plain https:// URL).
+write_genx_signin_targets() {
+    local dir=/var/www/vhosts/dynportal/inc agent admin host u
+    [ -d "$dir" ] || return 0
+    host="${GENX_PUBLIC_HOST:-$DOMAINNAME}"
+    if [ "$INSTALL_GENX_UI" = "yes" ]; then
+        agent="https://$host/genx/agent"
+        admin="https://$DOMAINNAME/genx/"
+    else
+        agent="https://$host/agc/vicidial.php"
+        admin="https://$DOMAINNAME/vicidial/welcome.php"
+    fi
+    agent="${GENX_PORTAL_AGENT_URL:-$agent}"
+    admin="${GENX_PORTAL_ADMIN_URL:-$admin}"
+    for u in "$agent" "$admin"; do
+        if ! [[ "$u" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._/-]*(\?[A-Za-z0-9=\&_-]*)?$ ]]; then
+            echo "ERROR: GENX_PORTAL_AGENT_URL/GENX_PORTAL_ADMIN_URL must be a plain https:// URL (got an unsupported value). Install stopped."
+            exit 1
+        fi
+    done
+    cat > "$dir/genx-signin.inc.php" <<SIGNIN
+<?php
+// One-link sign-in targets (role installer write_genx_signin_targets).
+\$GENX_SIGNIN_AGENT_URL='$agent';
+\$GENX_SIGNIN_ADMIN_URL='$admin';
+SIGNIN
+    chown root:root "$dir/genx-signin.inc.php"
+    chmod 0644 "$dir/genx-signin.inc.php"
+    php -l "$dir/genx-signin.inc.php" >/dev/null
+    echo "One-link sign-in (:446): agents -> $agent, admins -> $admin"
+}
+
+# Agent web boxes behind an HAProxy agent LB (option forwardfor) would see the LB's private IP as every agent's
+# address (user_log, reports, and the agent's own VB-firewall whitelist renewal). GENX_LB_PRIVATE_IP (space/comma
+# list of IPv4) = the only proxies whose X-Forwarded-For is trusted (mod_remoteip). Empty = no file: a box that is
+# not behind an LB must never trust the header.
+write_genx_remoteip() {
+    local conf=/etc/httpd/conf.d/genx-remoteip.conf ips="" ip
+    for ip in $(printf '%s' "${GENX_LB_PRIVATE_IP:-}" | tr ',' ' '); do
+        if [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+            ips="$ips $ip"
+        else
+            echo "ERROR: GENX_LB_PRIVATE_IP entry is not an IPv4 address: $ip. Install stopped."
+            exit 1
+        fi
+    done
+    [ -n "$ips" ] || return 0
+    install -d -m 0755 /etc/httpd/conf.d
+    cat > "$conf" <<REMOTEIP
+# GenX: the real client IP comes from X-Forwarded-For, but only when the request arrives from the agent
+# load balancer (installer GENX_LB_PRIVATE_IP).
+<IfModule !remoteip_module>
+    LoadModule remoteip_module modules/mod_remoteip.so
+</IfModule>
+RemoteIPHeader X-Forwarded-For
+RemoteIPInternalProxy${ips}
+REMOTEIP
+    chmod 0644 "$conf"
+    echo "Wrote $conf (trusted LB:${ips})."
+}
+
 configure_dynportal_defaults() {
     local redirect_url="https://${DOMAINNAME}/vicidial/welcome.php"
 
@@ -1042,6 +1116,7 @@ with open(path, "w", encoding="utf-8") as handle:
 PY
         php -l /var/www/vhosts/dynportal/inc/defaults.inc.php >/dev/null
     fi
+    write_genx_signin_targets
 }
 
 generate_password_25() {
@@ -2781,6 +2856,9 @@ copy_asset VB-firewall
 
 bash "$SCRIPT_DIR/tools/install-dynportal.sh" /home/dynportal.zip /var/www/vhosts/dynportal
 configure_dynportal_defaults
+if [ "$ROLE_WEB" = "yes" ]; then
+    write_genx_remoteip
+fi
 cp -f /home/firewall.zip /etc/firewalld/
 cd /etc/firewalld/
 unzip -o firewall.zip

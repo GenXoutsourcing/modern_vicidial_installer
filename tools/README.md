@@ -53,3 +53,30 @@ fail2ban jail (`GENX_PORTAL_FAIL2BAN=no` skips the jail). A hand run resets
 then reload Apache. The firewall change in `assets/firewall.zip` is separate:
 on a live box run
 `firewall-cmd --permanent --zone=trusted --remove-source=ipset:dynamiclist --remove-source=ipset:dynamic && firewall-cmd --reload`.
+
+## One-link sign-in on an agent LB
+
+See the README section "One-link sign-in" for what it does, what is not done (users type the password twice) and the
+runbook for an existing cluster. The tools:
+
+```bash
+bash tools/install-agent-lb.sh --render --fqdn <lb fqdn> --agent <ip>:<agent fqdn> ... [--local-portal [--login-fqdn <login fqdn>]]
+bash tools/install-agent-lb.sh --fqdn <lb fqdn> --agent <ip>:<agent fqdn> ... (--email <addr> | --no-email | --skip-certbot) [--local-portal [--login-fqdn <login fqdn>]] [--stop-httpd] [--dry-run]
+bash tools/install-lb-portal.sh portal|firewall|check|rollback-firewall|rollback-portal ...
+bash tools/test-install-agent-lb.sh
+```
+
+- `install-agent-lb.sh` renders the HAProxy config the Quintessa agent LB runs (443 re-encrypted to the agent boxes,
+  80 = ACME to certbot standalone on 8888, 446 = 302 to agent 1/2). `--render` needs no root and changes nothing.
+  `--local-portal` makes 446 the LB's own portal (Apache on 127.0.0.1:8446); `--login-fqdn` is the sign-in name that
+  shows the portal on 443 for everyone (it is added to the certificate). `--stop-httpd` stops, disables and masks
+  Apache on a role-installed box that becomes a plain LB (not with `--local-portal`). It moves the hand-made Quintessa
+  certbot hooks aside and installs its own (80/tcp is opened at runtime only, during renewal).
+- `install-lb-portal.sh portal` needs a role-installed Web box (it installs no PHP and runs
+  `ensure-patched-php.sh --check`), moves Apache to `127.0.0.1:8446`, parks `conf.d` files with `Listen` or
+  `SSLEngine`, installs the portal (`install-dynportal.sh`) and writes `inc/genx-signin.inc.php`.
+  `firewall` adds the zone `genxwl` and the 443 -> 446 forward for everyone else; `check` is read-only.
+- The sign-in page's access probe is `/genx-signin-probe.svg`: HAProxy answers 200 on 443 and 404 on 446, so the
+  image loads only once the IP really reaches the agent boxes.
+- Role installer settings: `GENX_LB_PRIVATE_IP` (agent boxes: trusted LB IPs), `GENX_PUBLIC_HOST`,
+  `GENX_PORTAL_AGENT_URL`, `GENX_PORTAL_ADMIN_URL`.
