@@ -143,6 +143,121 @@ The check reports local service health, Asterisk process/CLI status, web respons
 
 The `genx-vicidial-overlay/` folder contains the modern UI overlay files from the GENX VICIDIAL skin work. See `genx-vicidial-overlay/README.md` and `genx-vicidial-overlay/OVERLAY_README.md` for included files, deployment notes, and the required agent testing flow.
 
+## One-link sign-in and single sign-on (portal on 446, optional login FQDN)
+
+Without it, a new user opens `https://<host>:446/valid8.php` to whitelist their IP, then opens the real sign-in on 443
+and types the password again. With it, the user opens **one link** (on a cluster, the login FQDN), picks agent or
+admin and types user and password **once**. The page whitelists the IP, waits until the firewall lets it through
+(it shows "checking access"), then hands the same credentials to the sign-in page in one POST. Admins land in the
+admin pages, agents pick their campaign and land in the agent screen. This is the GenX Switch V1 ("v1b") flow.
+
+Two parts, both needed for "type it once":
+
+| Part | Where it runs | What it is |
+| --- | --- | --- |
+| Portal page | the `:446` portal (on a cluster: the agent LB) | `dynportal-genx/index.php` + `signin.php` |
+| Single sign-on | every VICIdial web box people sign in on (admin box, agent web boxes) | `genx-sso/glogin.php` + the login shim `gprepend.php`, installed by `tools/install-genx-sso.sh` |
+
+How the single sign-on works on a web box: `glogin.php` checks the account with VICIdial's own
+`user_authorization()`. For an admin (level 7+, not API-only) it starts a session; the shim (one php-fpm
+`auto_prepend_file` line) gives stock VICIdial the credentials on every `/vicidial/` page, so the browser's
+Basic-auth box never shows. The password copy in the session is AES-256-GCM encrypted and its key is only in a
+browser cookie. For an agent it shows the campaign picker and posts once to `/agc/vicidial.php`. API clients and
+scripts that send their own Basic credentials are untouched. Once a portal URL is set (`--portal-url`),
+`https://<host>/agc/vicidial.php` opened in a browser without credentials goes to the portal; without one the stock
+agent form stays.
+
+**Limits.** The single sign-on is for the stock VICIdial pages (`INSTALL_GENX_UI=no`, as on Quintessa). With the
+GenX modern UI (`/genx/`) the portal still whitelists and forwards, but that UI asks for the password again. The
+portal accepts the password rules of `valid8.php`; `glogin.php` keeps only letters, digits, `-` and `_` (as stock
+VICIdial does), so a password with other characters is asked for once more on the sign-in page.
+
+### Single server (role installer)
+
+The role installer copies the portal page into `:446` and writes `inc/genx-signin.inc.php` with the hand-off targets:
+
+| Setting | agents go to | admins go to | password |
+| --- | --- | --- | --- |
+| `GENX_SSO=yes` (with `INSTALL_GENX_UI=no`) | `https://<host>/vicidial/glogin.php?agent=1` | `https://<DOMAINNAME>/vicidial/glogin.php` | typed once |
+| `INSTALL_GENX_UI=yes` (default) | `https://<host>/genx/agent` | `https://<DOMAINNAME>/genx/` | typed again |
+| neither | `https://<host>/agc/vicidial.php` | `https://<DOMAINNAME>/vicidial/welcome.php` | typed again |
+
+`GENX_SSO` defaults to `no` (it changes how the admin pages sign in). `GENX_SSO=yes` also runs
+`tools/install-genx-sso.sh install`; `GENX_PORTAL_URL=https://<login fqdn>/` names the cluster's portal.
+`<host>` is `GENX_PUBLIC_HOST` (agent LB FQDN on agent web boxes) or `DOMAINNAME`. Override the targets with
+`GENX_PORTAL_AGENT_URL` / `GENX_PORTAL_ADMIN_URL` (plain `https://` URLs). The old `valid8.php` page stays on the
+same port. The express installer and `vicidial-main-82.sh` install the portal page but write no targets: it then
+falls back to the portal's `$PORTAL_redirecturl`.
+
+On an existing box: `bash tools/install-genx-sso.sh install --host <box fqdn> [--portal-url https://<login fqdn>/]`
+(`--dry-run` first; `check` is read-only; `rollback` restores stock sign-in at once).
+
+### Cluster behind an agent LB (login FQDN)
+
+The LB runs the portal itself (Apache + PHP on `127.0.0.1:8446`, TLS by HAProxy). The LB firewall forwards 443 to
+446 for IPs that are not whitelisted, and the **login FQDN** always shows the portal, so one link works for
+everyone. **The login FQDN is a parameter** (`--login-fqdn`), pick any name that points at the LB, e.g.
+`login.<customer>.genxcontactcenter.com`. The agent web boxes need `GENX_LB_PRIVATE_IP=<LB private IP>` in the
+role installer (trusted proxy for the real client IP).
+
+Tools: `tools/install-agent-lb.sh` (HAProxy, certificate, renewal hooks), `tools/install-lb-portal.sh`
+(portal, firewall) and `tools/install-genx-sso.sh` (single sign-on on the web boxes). Offline test:
+`bash tools/test-install-agent-lb.sh`. See `tools/README.md` for the options.
+
+### Runbook for an existing cluster (worked example: Quintessa)
+
+Quintessa: LB `agent.quintessamarketing.genxcontactcenter.com` (104.254.244.76), agent boxes `agent1.`/`agent2.quintessamarketing.genxcontactcenter.com` (192.168.0.23/.24), admin box
+`admin.quintessamarketing.genxcontactcenter.com`, login FQDN `login.quintessamarketing.genxcontactcenter.com`. Every step changes a live server: do them one at a time, in a quiet hour,
+with a console or second session open on the box.
+
+1. **DNS.** `A login.quintessamarketing.genxcontactcenter.com -> 104.254.244.76` (same address as the LB).
+   Check: `dig +short login.quintessamarketing.genxcontactcenter.com`.
+2. **Agent boxes: real client IP.** Write `/etc/httpd/conf.d/genx-remoteip.conf` (role installer
+   `GENX_LB_PRIVATE_IP=<LB private IP>`, or by hand with the same content), `apachectl configtest`, reload.
+3. **Single sign-on on agent1, agent2 and the admin box.** Update the repo checkout on each box, then:
+   ```bash
+   bash tools/install-genx-sso.sh install --host <this box's fqdn> --dry-run
+   ```
+   Read the dry run, then run it without `--dry-run`. It adds one php-fpm pool line, reloads php-fpm and runs a
+   smoke test; on any failure it restores the pool file. From now on `/vicidial/admin.php` on that box shows the
+   GenX sign-in page instead of the browser's password box. Agents see no change yet: **leave out `--portal-url`
+   until the portal answers** (after step 5), then **re-run the same command on each box right away** with
+   `--portal-url https://login.quintessamarketing.genxcontactcenter.com/` so the plain agent address and "log in
+   again" go to the portal. This is required, not optional: `glogin.php` accepts the portal's hand-off only from the
+   URL in `/etc/genx/portal-url`; without it the login link ends on "Please try again." and asks for the password again.
+4. **Portal on the LB.** The LB is a role-installed Web box whose Apache was stopped, disabled and masked when it was
+   converted to HAProxy. Update the repo checkout on the LB, then, with HAProxy still running as is:
+   ```bash
+   bash tools/install-lb-portal.sh portal --fqdn agent.quintessamarketing.genxcontactcenter.com \
+       --agent-url "https://agent.quintessamarketing.genxcontactcenter.com/vicidial/glogin.php?agent=1" \
+       --admin-url https://admin.quintessamarketing.genxcontactcenter.com/vicidial/glogin.php --dry-run
+   ```
+   Read the dry run, then run it without `--dry-run`. It unmasks Apache and binds it to `127.0.0.1:8446` only.
+   HAProxy keeps 80/443/446.
+5. **HAProxy + certificate.** Adds the login name to the certificate (`--expand`, under the same cert name, so the
+   pem path stays) and re-renders `haproxy.cfg` (a backup `haproxy.cfg.pre-genx-lb-<ts>` is kept). The Quintessa
+   renewal hooks are renamed `*.replaced-by-genx`.
+   ```bash
+   bash tools/install-agent-lb.sh --fqdn agent.quintessamarketing.genxcontactcenter.com \
+       --agent 192.168.0.23:agent1.quintessamarketing.genxcontactcenter.com \
+       --agent 192.168.0.24:agent2.quintessamarketing.genxcontactcenter.com \
+       --email <le email> --local-portal --login-fqdn login.quintessamarketing.genxcontactcenter.com --dry-run
+   ```
+   Compare the dry-run diff with `bash tools/install-agent-lb.sh --render ...` (prints the config only), then run it
+   for real. Check: `bash tools/install-lb-portal.sh check --fqdn agent.quintessamarketing.genxcontactcenter.com --login-fqdn login.quintessamarketing.genxcontactcenter.com`.
+   At this point `https://login.quintessamarketing.genxcontactcenter.com/` shows the portal for everyone and signs people in with one password, and
+   `https://agent.quintessamarketing.genxcontactcenter.com/` still reaches the agent boxes for whitelisted IPs. Add `--sticky` only if admins will
+   sign in through the LB name (their session lives on one agent box).
+6. **Firewall (last, and the only step that changes who reaches 443).**
+   `bash tools/install-lb-portal.sh firewall --dry-run`, then without `--dry-run`. IPs that are not whitelisted now
+   get the portal on 443 too. Test from a non-whitelisted IP and from a whitelisted one before you tell anyone.
+7. **Rollback**, newest first: `bash tools/install-lb-portal.sh rollback-firewall`; re-render HAProxy without
+   `--local-portal` (or copy back the `haproxy.cfg.pre-genx-lb-*` backup) and reload;
+   `bash tools/install-lb-portal.sh rollback-portal` (stops, disables and masks Apache again);
+   `bash tools/install-genx-sso.sh rollback` on each web box (stock sign-in is back at once). Backups of the
+   firewalld directory, `httpd.conf`, `conf.d` and `haproxy.cfg` are in `/root/genx-lb-portal-backup/<UTC time>/`.
+   Files the portal step parked are `*.genx-lb-off` in `/etc/httpd/conf.d/`.
+
 ## SSL and firewall notes
 
 If you do not install the SSL certificate during the initial install, you may need to temporarily turn the firewall off before trying again after a reboot. Turn it back on after the certificate is working.

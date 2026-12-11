@@ -11,6 +11,68 @@ the sign-in page). Tag releases as `v<version>` on this repo.
 
 ## Unreleased
 
+- **DynPortal (port 446) security hardening**, ported from the GenX Switch V1
+  login review (`assets/dynportal.zip`, `assets/firewall.zip`,
+  `viciportal-ssl.conf`, new `tools/install-dynportal.sh` used by the role,
+  express and main-82 installers). Reaches a box only when the installer (or
+  `tools/install-dynportal.sh`) is run there; existing boxes are unchanged.
+  - **No shell in the password check.** The bcrypt check ran
+    `exec("perl pwcheck.pl $pass ...")` with the raw password: an
+    unauthenticated command injection on the public port once
+    `pass_hash_enabled=1`. It now uses `proc_open` with an argv array and
+    the password on stdin.
+  - **A portal login no longer opens every port.** `trusted.xml` drops the
+    `dynamic` and `dynamiclist` sources, so a validated IP gets https (443)
+    plus what the public zone already opens (446, WSS 8089, RTP), not SSH,
+    MySQL or SIP. **Behaviour change:** remote SIP/IAX desk phones or
+    softphones that relied only on a portal login lose 5060/4569; add those
+    IPs to ViciWhite.
+  - **Lockout.** `failed_login_count` is reset on a successful portal login
+    (it never was, so five failures locked a user out of the portal for
+    good) and a locked account is told so. New fail2ban jail `genx-portal`:
+    10 failures in 10 minutes bans the IP from 443/446 for an hour; private
+    ranges, the management IPs and whitelisted IPs are never banned.
+    `GENX_PORTAL_FAIL2BAN=no` skips it.
+  - Input from POST only (`?login=2` no longer shows "validated"), password
+    is case-sensitive (user IDs are not), API-only users cannot whitelist an
+    IP, no `sleep()`, no local `ipset` shell call, no debug file, a DB
+    error shows a generic 503. Each outcome goes to syslog (`genx-portal`,
+    never the password).
+  - Docroot is `root:root` 0644/0755 and no longer holds the source zip or
+    stock leftovers; the 446 vhost serves only `/` and `/valid8.php`
+    (everything else is 403); the plaintext `:81` vhost is removed;
+    `ServerTokens Prod` and `expose_php=Off`.
+  - Redirect countdown is 10 s (was 30) with a "Continue to sign in" link;
+    the default redirect is off until the installer sets it (it pointed at a
+    placeholder domain).
+  - Not ported: the webphone-port (8089) gate.
+
+- **One-link sign-in** (stacks on the DynPortal hardening above; ported from GenX
+  Switch V1). The :446 portal gets a GenX Contact Center sign-in page
+  (`dynportal-genx/index.php` + `signin.php`): agent/admin, user and password, then it
+  waits until the firewall admits the IP and sends the user to the real sign-in.
+  With the **single sign-on** below the password is typed once; without it (or with the
+  GenX modern UI) the target asks for it again.
+  - **Single sign-on for the stock pages** (`genx-sso/glogin.php` + login shim `gprepend.php`,
+    `tools/install-genx-sso.sh install|check|rollback`; role installer `GENX_SSO=yes`, default
+    `no`, with `GENX_PORTAL_URL`). The portal posts the credentials once to `glogin.php`;
+    admins get a session that replaces the browser's Basic-auth box on `/vicidial/`, agents
+    get the campaign picker and one POST to `/agc/vicidial.php`. API clients with their own
+    Basic credentials are untouched. One php-fpm `auto_prepend_file` line; `rollback`
+    restores stock sign-in. `install-agent-lb.sh --sticky` (cookie `GXLB`) for admins who
+    sign in through the LB name.
+  - Role installer: writes the hand-off targets (`inc/genx-signin.inc.php`; `INSTALL_GENX_UI`
+    picks `/genx/...` or the classic pages; `GENX_PORTAL_AGENT_URL`/`GENX_PORTAL_ADMIN_URL`
+    override), and `GENX_LB_PRIVATE_IP` writes mod_remoteip for agent boxes behind an LB.
+    `viciportal-ssl.conf` serves `index.php`/`signin.php` next to `valid8.php`.
+  - New `tools/install-agent-lb.sh` (renders the Quintessa agent LB's HAProxy config;
+    `--local-portal`, `--login-fqdn <fqdn>` = the login name, a parameter; `--render` needs no
+    root), `tools/install-lb-portal.sh` (portal on the LB, firewall zone `genxwl` with 443 -> 446
+    for non-whitelisted IPs, check, rollbacks) and `tools/test-install-agent-lb.sh`.
+    Runbook for an existing cluster (Quintessa worked example): README, "One-link sign-in".
+  - Not run on a server: no real install, and no `php -l` (no PHP on the build PC). Nothing
+    reaches an existing box until someone runs the tools there.
+
 - **Role installer: non-dialers get no balance dialing.** Servers without the
   telephony role (primary DB, replicas, web, LB, api, archive) are now
   registered with `vicidial_balance_active='N'`, `max_vicidial_trunks=0`,
