@@ -221,9 +221,10 @@ with a console or second session open on the box.
    Read the dry run, then run it without `--dry-run`. It adds one php-fpm pool line, reloads php-fpm and runs a
    smoke test; on any failure it restores the pool file. From now on `/vicidial/admin.php` on that box shows the
    GenX sign-in page instead of the browser's password box. Agents see no change yet: **leave out `--portal-url`
-   until the portal answers** (after step 5), then re-run the same command on each box with
+   until the portal answers** (after step 5), then **re-run the same command on each box right away** with
    `--portal-url https://login.quintessamarketing.genxcontactcenter.com/` so the plain agent address and "log in
-   again" go to the portal.
+   again" go to the portal. This is required, not optional: `glogin.php` accepts the portal's hand-off only from the
+   URL in `/etc/genx/portal-url`; without it the login link ends on "Please try again." and asks for the password again.
 4. **Portal on the LB.** The LB is a role-installed Web box whose Apache was stopped, disabled and masked when it was
    converted to HAProxy. Update the repo checkout on the LB, then, with HAProxy still running as is:
    ```bash
