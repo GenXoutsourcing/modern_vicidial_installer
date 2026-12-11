@@ -163,8 +163,9 @@ How the single sign-on works on a web box: `glogin.php` checks the account with 
 `auto_prepend_file` line) gives stock VICIdial the credentials on every `/vicidial/` page, so the browser's
 Basic-auth box never shows. The password copy in the session is AES-256-GCM encrypted and its key is only in a
 browser cookie. For an agent it shows the campaign picker and posts once to `/agc/vicidial.php`. API clients and
-scripts that send their own Basic credentials are untouched. `https://<host>/agc/vicidial.php` opened in a browser
-without credentials goes to the portal (or to `glogin.php?agent=1`).
+scripts that send their own Basic credentials are untouched. Once a portal URL is set (`--portal-url`),
+`https://<host>/agc/vicidial.php` opened in a browser without credentials goes to the portal; without one the stock
+agent form stays.
 
 **Limits.** The single sign-on is for the stock VICIdial pages (`INSTALL_GENX_UI=no`, as on Quintessa). With the
 GenX modern UI (`/genx/`) the portal still whitelists and forwards, but that UI asks for the password again. The
@@ -215,13 +216,14 @@ with a console or second session open on the box.
    `GENX_LB_PRIVATE_IP=<LB private IP>`, or by hand with the same content), `apachectl configtest`, reload.
 3. **Single sign-on on agent1, agent2 and the admin box.** Update the repo checkout on each box, then:
    ```bash
-   bash tools/install-genx-sso.sh install --host <this box's fqdn> --portal-url https://login.quintessamarketing.genxcontactcenter.com/ --dry-run
+   bash tools/install-genx-sso.sh install --host <this box's fqdn> --dry-run
    ```
    Read the dry run, then run it without `--dry-run`. It adds one php-fpm pool line, reloads php-fpm and runs a
-   smoke test; on any failure it restores the pool file. From now on `https://admin.quintessamarketing.genxcontactcenter.com/vicidial/admin.php`
-   shows the GenX sign-in page instead of the browser's password box, and the plain agent address goes to the
-   portal URL. **Do this step last if you want no visible change before the portal exists** (steps 4-5 work
-   without it; users then type the password twice).
+   smoke test; on any failure it restores the pool file. From now on `/vicidial/admin.php` on that box shows the
+   GenX sign-in page instead of the browser's password box. Agents see no change yet: **leave out `--portal-url`
+   until the portal answers** (after step 5), then re-run the same command on each box with
+   `--portal-url https://login.quintessamarketing.genxcontactcenter.com/` so the plain agent address and "log in
+   again" go to the portal.
 4. **Portal on the LB.** The LB is a role-installed Web box whose Apache was stopped, disabled and masked when it was
    converted to HAProxy. Update the repo checkout on the LB, then, with HAProxy still running as is:
    ```bash

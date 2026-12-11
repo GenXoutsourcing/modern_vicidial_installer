@@ -5,9 +5,10 @@
 #   - /vicidial/* pages that use Basic auth: a valid gxs session supplies PHP_AUTH_USER/PHP_AUTH_PW to stock, which
 #     still checks them on every request (user_authorization). No session: a browser is sent to glogin.php;
 #     anything that sends its own Basic credentials (API clients, scripts) is passed through untouched.
-#   - /agc/vicidial.php opened with a plain GET (bookmark, "log in again" after logout): sent to the sign-in portal
-#     (/etc/genx/portal-url) or to glogin.php?agent=1. Requests without "Accept: text/html" (the LB health check)
-#     and every POST are untouched.
+#   - /agc/vicidial.php opened with a plain GET (bookmark, "log in again" after logout): sent to the sign-in portal,
+#     but only when one is configured (/etc/genx/portal-url). Without it the stock agent form stays: behind a load
+#     balancer without sticky sessions a redirect to glogin.php on "this" box could land on another box. Requests
+#     without "Accept: text/html" (the LB health check) and every POST are untouched.
 # The session keeps the username and an AES-256-GCM encrypted copy of the password typed at sign-in; the key is only
 # in the browser's gxk cookie. Neither the session file nor the cookie alone yields the password.
 if (PHP_SAPI === 'cli') return;
@@ -85,12 +86,13 @@ $gx_script = (string) ($_SERVER['SCRIPT_NAME'] ?? '');
 $gx_method = (string) ($_SERVER['REQUEST_METHOD'] ?? '');
 $gx_html = stripos((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'text/html') !== false;
 
-# Agent screen opened without credentials (bookmark, "log in again" after LOGOUT): the sign-in page, never the stock form.
+# Agent screen opened without credentials (bookmark, "log in again" after LOGOUT): the sign-in portal when this
+# install has one; otherwise the stock form (see the header).
 if ($gx_script === '/agc/vicidial.php' && $gx_method === 'GET' && $gx_html
-    && (($_GET['relogin'] ?? '') === 'YES' || (!isset($_GET['VD_login']) && !isset($_GET['VD_pass']) && !isset($_GET['phone_login']) && !isset($_GET['phone_pass'])))) {
-    $gx_pu = gx_portal_url();
+    && (($_GET['relogin'] ?? '') === 'YES' || (!isset($_GET['VD_login']) && !isset($_GET['VD_pass']) && !isset($_GET['phone_login']) && !isset($_GET['phone_pass'])))
+    && ($gx_pu = gx_portal_url()) !== '') {
     header('Cache-Control: no-store');
-    header('Location: ' . ($gx_pu !== '' ? $gx_pu : '/vicidial/glogin.php?agent=1'), true, 302); exit;
+    header('Location: ' . $gx_pu, true, 302); exit;
 }
 if (strpos($gx_script, '/vicidial/') !== 0) return;   # /vicidial/ only: never touch /agc, the portal or anything else
 

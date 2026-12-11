@@ -3140,7 +3140,10 @@ if [ "$ROLE_WEB" = "yes" ] && [ "${GENX_SSO:-no}" = "yes" ]; then
         echo "NOTE: GENX_SSO=yes ignored: the GenX modern UI has its own sign-in (INSTALL_GENX_UI=yes)."
     else
         sso_args=(install --host "$DOMAINNAME")
-        [ -n "$GENX_PORTAL_URL" ] && sso_args+=(--portal-url "$GENX_PORTAL_URL")
+        # No cluster portal given and not behind an LB: this box's own :446 portal is the agent sign-in.
+        sso_portal="$GENX_PORTAL_URL"
+        if [ -z "$sso_portal" ] && [ -z "${GENX_LB_PRIVATE_IP:-}" ]; then sso_portal="https://$DOMAINNAME:446/"; fi
+        if [ -n "$sso_portal" ]; then sso_args+=(--portal-url "$sso_portal"); fi
         bash "$SCRIPT_DIR/tools/install-genx-sso.sh" "${sso_args[@]}" \
             || echo "WARNING: single sign-on was not installed (see above); stock sign-in is unchanged. Re-run tools/install-genx-sso.sh install later."
     fi
