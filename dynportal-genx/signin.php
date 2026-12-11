@@ -157,5 +157,7 @@ gx_out(200, array(
     'note' => $note,
     'allowed' => $allowed,
     'target' => $target,
+    # Single sign-on: glogin.php (tools/install-genx-sso.sh) takes the credentials in one top-level POST from index.php.
+    'handoff' => ($target !== '' && preg_match('#/vicidial/glogin\.php(\?|$)#', $target)) ? 'post' : 'get',
     'probes' => $probes,
 ));

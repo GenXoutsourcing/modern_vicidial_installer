@@ -61,6 +61,11 @@ GENX_PUBLIC_HOST="${GENX_PUBLIC_HOST:-}"
 # One-link sign-in (:446 index.php) hand-off URLs; empty = per INSTALL_GENX_UI, see write_genx_signin_targets.
 GENX_PORTAL_AGENT_URL="${GENX_PORTAL_AGENT_URL:-}"
 GENX_PORTAL_ADMIN_URL="${GENX_PORTAL_ADMIN_URL:-}"
+# Single sign-on for the stock VICIdial pages (tools/install-genx-sso.sh: glogin.php + login shim). yes = one sign-in opens
+# admin or agent screen and the one-link portal hands the password over. Only with INSTALL_GENX_UI=no. GENX_PORTAL_URL = the
+# sign-in portal of the cluster (login FQDN, e.g. https://login.example.com/); empty = this box's own :446 portal.
+GENX_SSO="${GENX_SSO:-no}"
+GENX_PORTAL_URL="${GENX_PORTAL_URL:-}"
 INSTALL_GENX_UI="${INSTALL_GENX_UI:-yes}"
 ARCHIVE_RETENTION_DAYS="${ARCHIVE_RETENTION_DAYS:-0}"
 EXTRA_WHITELIST_IPS="${EXTRA_WHITELIST_IPS:-}"
@@ -1023,9 +1028,11 @@ EXTIP
 
 # One-link sign-in (dynportal index.php/signin.php): where the page hands agents and admins over after the network
 # check. Targets are written to inc/genx-signin.inc.php; without that file signin.php falls back to
-# $PORTAL_redirecturl. Users still type their VICIdial password a second time on the target (no single sign-on).
-#   INSTALL_GENX_UI=yes -> agents https://<host>/genx/agent, admins https://<DOMAINNAME>/genx/
-#   otherwise           -> agents https://<host>/agc/vicidial.php, admins https://<DOMAINNAME>/vicidial/welcome.php
+# $PORTAL_redirecturl.
+#   INSTALL_GENX_UI=yes -> agents https://<host>/genx/agent, admins https://<DOMAINNAME>/genx/   (password typed again there)
+#   GENX_SSO=yes        -> agents https://<host>/vicidial/glogin.php?agent=1, admins https://<DOMAINNAME>/vicidial/glogin.php
+#                          (single sign-on: the page posts the password to glogin.php, nobody types it twice)
+#   otherwise           -> agents https://<host>/agc/vicidial.php, admins https://<DOMAINNAME>/vicidial/welcome.php (typed again)
 # <host> = GENX_PUBLIC_HOST (the agent LB FQDN on agent web boxes behind an LB) or DOMAINNAME.
 # GENX_PORTAL_AGENT_URL / GENX_PORTAL_ADMIN_URL override (plain https:// URL).
 write_genx_signin_targets() {
@@ -1035,6 +1042,9 @@ write_genx_signin_targets() {
     if [ "$INSTALL_GENX_UI" = "yes" ]; then
         agent="https://$host/genx/agent"
         admin="https://$DOMAINNAME/genx/"
+    elif [ "${GENX_SSO:-no}" = "yes" ]; then
+        agent="https://$host/vicidial/glogin.php?agent=1"
+        admin="https://$DOMAINNAME/vicidial/glogin.php"
     else
         agent="https://$host/agc/vicidial.php"
         admin="https://$DOMAINNAME/vicidial/welcome.php"
@@ -3122,6 +3132,18 @@ fi
 if [ "$ROLE_WEB" = "yes" ] && [ "$INSTALL_GENX_UI" = "yes" ]; then
     echo "Installing GenX modern UI (admin + agent)..."
     bash "$SCRIPT_DIR/install-genx-ui.sh"
+fi
+
+# Single sign-on for the stock pages (GENX_SSO=yes): glogin.php + login shim. A failure leaves stock sign-in in place.
+if [ "$ROLE_WEB" = "yes" ] && [ "${GENX_SSO:-no}" = "yes" ]; then
+    if [ "$INSTALL_GENX_UI" = "yes" ]; then
+        echo "NOTE: GENX_SSO=yes ignored: the GenX modern UI has its own sign-in (INSTALL_GENX_UI=yes)."
+    else
+        sso_args=(install --host "$DOMAINNAME")
+        [ -n "$GENX_PORTAL_URL" ] && sso_args+=(--portal-url "$GENX_PORTAL_URL")
+        bash "$SCRIPT_DIR/tools/install-genx-sso.sh" "${sso_args[@]}" \
+            || echo "WARNING: single sign-on was not installed (see above); stock sign-in is unchanged. Re-run tools/install-genx-sso.sh install later."
+    fi
 fi
 
 apply_external_ip_settings

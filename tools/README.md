@@ -56,13 +56,14 @@ on a live box run
 
 ## One-link sign-in on an agent LB
 
-See the README section "One-link sign-in" for what it does, what is not done (users type the password twice) and the
-runbook for an existing cluster. The tools:
+See the README section "One-link sign-in and single sign-on" for what it does, its limits and the runbook for an
+existing cluster. The tools:
 
 ```bash
 bash tools/install-agent-lb.sh --render --fqdn <lb fqdn> --agent <ip>:<agent fqdn> ... [--local-portal [--login-fqdn <login fqdn>]]
-bash tools/install-agent-lb.sh --fqdn <lb fqdn> --agent <ip>:<agent fqdn> ... (--email <addr> | --no-email | --skip-certbot) [--local-portal [--login-fqdn <login fqdn>]] [--stop-httpd] [--dry-run]
+bash tools/install-agent-lb.sh --fqdn <lb fqdn> --agent <ip>:<agent fqdn> ... (--email <addr> | --no-email | --skip-certbot) [--local-portal [--login-fqdn <login fqdn>]] [--stop-httpd] [--sticky] [--dry-run]
 bash tools/install-lb-portal.sh portal|firewall|check|rollback-firewall|rollback-portal ...
+bash tools/install-genx-sso.sh install|check|rollback [--host <box fqdn>] [--portal-url https://<login fqdn>/] [--dry-run]
 bash tools/test-install-agent-lb.sh
 ```
 
@@ -76,7 +77,13 @@ bash tools/test-install-agent-lb.sh
   `ensure-patched-php.sh --check`), moves Apache to `127.0.0.1:8446`, parks `conf.d` files with `Listen` or
   `SSLEngine`, installs the portal (`install-dynportal.sh`) and writes `inc/genx-signin.inc.php`.
   `firewall` adds the zone `genxwl` and the 443 -> 446 forward for everyone else; `check` is read-only.
+- `install-genx-sso.sh` runs on the VICIdial web boxes (admin box, agent web boxes; not on the LB). It copies
+  `genx-sso/glogin.php` and `gprepend.php` into `/var/www/html/vicidial/`, adds one `auto_prepend_file` line to the
+  php-fpm pool, writes `/etc/genx/portal-url` (`--portal-url`), reloads php-fpm and smoke-tests (`glogin.php` 200,
+  `admin.php` 302 for a browser, 401 for a client without `Accept: text/html`). It refuses when another
+  `auto_prepend_file` exists (the GenX overlay's `.user.ini`). `rollback` removes the line and the files.
+  `install-agent-lb.sh --sticky` adds the `GXLB` cookie; only needed when admins sign in through the LB name.
 - The sign-in page's access probe is `/genx-signin-probe.svg`: HAProxy answers 200 on 443 and 404 on 446, so the
   image loads only once the IP really reaches the agent boxes.
 - Role installer settings: `GENX_LB_PRIVATE_IP` (agent boxes: trusted LB IPs), `GENX_PUBLIC_HOST`,
-  `GENX_PORTAL_AGENT_URL`, `GENX_PORTAL_ADMIN_URL`.
+  `GENX_PORTAL_AGENT_URL`, `GENX_PORTAL_ADMIN_URL`, `GENX_SSO` (default `no`), `GENX_PORTAL_URL`.

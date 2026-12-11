@@ -4,7 +4,7 @@
 #
 #   bash tools/install-agent-lb.sh --fqdn <lb fqdn> --agent <ip>:<agent fqdn> [--agent <ip>:<agent fqdn> ...] \
 #        (--email <le email> | --no-email | --skip-certbot) [--local-portal [--login-fqdn <sign-in fqdn>]] \
-#        [--stop-httpd] [--dry-run]
+#        [--stop-httpd] [--sticky] [--dry-run]
 #   bash tools/install-agent-lb.sh --render --fqdn ... --agent ...     print haproxy.cfg only (no root, changes nothing)
 #
 # What it builds:
@@ -29,6 +29,8 @@
 #           deploy/haproxy-pem.sh    rebuild the combined pem, haproxy -c, reload
 #         The hand-made Quintessa hooks (pre/open-acme-port, post/close-acme-port, deploy/haproxy-combine) are moved
 #         aside (*.replaced-by-genx) so port 80 is not handled twice.
+#   --sticky  pin a browser to one agent box (cookie GXLB). Only needed when admins sign in through the LB name with the
+#         single sign-on (tools/install-genx-sso.sh): its session lives on one box. Agents do not need it.
 #   --stop-httpd  the role installer leaves Apache on 80/443/446: stop, disable and MASK it so HAProxy can bind
 #         (not with --local-portal: there Apache stays, on 127.0.0.1:8446 only, see tools/install-lb-portal.sh).
 #
@@ -53,6 +55,7 @@ DRY_RUN=0
 RENDER=0
 LOCAL_PORTAL=0
 STOP_HTTPD=0
+STICKY=0
 LOGIN_FQDN=""
 HAPROXY_CFG="${HAPROXY_CFG:-/etc/haproxy/haproxy.cfg}"
 LE_DIR="${LE_DIR:-/etc/letsencrypt}"
@@ -87,6 +90,7 @@ while [ $# -gt 0 ]; do
         --local-portal) LOCAL_PORTAL=1; shift ;;
         --login-fqdn) LOGIN_FQDN="${2:-}"; shift 2 ;;
         --stop-httpd) STOP_HTTPD=1; shift ;;
+        --sticky) STICKY=1; shift ;;
         -h|--help) usage ;;
         *) echo "ERROR: unknown option $1" >&2; usage ;;
     esac
@@ -196,12 +200,15 @@ frontend fe_https
 
 backend bk_agents
     balance leastconn
+EOF
+    [ "$STICKY" = 0 ] || echo '    cookie GXLB insert indirect nocache httponly secure attr "SameSite=Lax"'
+    cat <<EOF
     option httpchk GET /agc/vicidial.php
     http-check expect status 200
 EOF
     for i in "${!AGENT_IP[@]}"; do
         n=$((i + 1))
-        echo "    server agent$n ${AGENT_IP[$i]}:443 ssl verify none sni str(${AGENT_FQDN[$i]}) check inter 5s fall 3 rise 2"
+        echo "    server agent$n ${AGENT_IP[$i]}:443 ssl verify none sni str(${AGENT_FQDN[$i]}) check inter 5s fall 3 rise 2$( [ "$STICKY" = 0 ] || echo " cookie a$n" )"
     done
     if [ "$LOCAL_PORTAL" = 1 ]; then
         cat <<EOF

@@ -82,6 +82,11 @@ nocomment() { grep -v '^ *#'; }
 out="$(bash "$T" --render --fqdn $LB --agent 192.168.0.23:$A1 --agent 192.168.0.24:$A2)"
 if diff <(printf '%s\n' "$out" | nocomment) <(expected_quintessa) >/dev/null; then ok "render = Quintessa agent LB as built"
 else bad "render differs from the Quintessa agent LB:"; diff <(printf '%s\n' "$out" | nocomment) <(expected_quintessa); fi
+outs="$(bash "$T" --render --sticky --fqdn $LB --agent 192.168.0.23:$A1 --agent 192.168.0.24:$A2)"
+if printf '%s\n' "$outs" | grep -q '^    cookie GXLB insert indirect nocache httponly secure' \
+    && printf '%s\n' "$outs" | grep -q 'server agent2 .* cookie a2$' \
+    && diff <(printf '%s\n' "$outs" | grep -v 'cookie GXLB' | sed 's/ cookie a[0-9]*$//') <(printf '%s\n' "$out") >/dev/null
+then ok "--sticky: GXLB cookie on bk_agents only"; else bad "--sticky render"; fi
 printf '%s\n' "$out" | grep -q 'cookie GXLB\|genxswitch' && bad "render has a sticky cookie or a GenX Switch name" || ok "no sticky cookie, no GenX Switch name"
 
 out1="$(bash "$T" --render --fqdn lb.example.com --agent 10.0.0.5:agent1.example.com)"

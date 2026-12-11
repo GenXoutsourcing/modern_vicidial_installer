@@ -51,8 +51,16 @@ the sign-in page). Tag releases as `v<version>` on this repo.
   Switch V1). The :446 portal gets a GenX Contact Center sign-in page
   (`dynportal-genx/index.php` + `signin.php`): agent/admin, user and password, then it
   waits until the firewall admits the IP and sends the user to the real sign-in.
-  **Users still type the password twice** (portal, then the VICIdial/GenX sign-in);
-  single sign-in would need a server-side hand-off endpoint (see README).
+  With the **single sign-on** below the password is typed once; without it (or with the
+  GenX modern UI) the target asks for it again.
+  - **Single sign-on for the stock pages** (`genx-sso/glogin.php` + login shim `gprepend.php`,
+    `tools/install-genx-sso.sh install|check|rollback`; role installer `GENX_SSO=yes`, default
+    `no`, with `GENX_PORTAL_URL`). The portal posts the credentials once to `glogin.php`;
+    admins get a session that replaces the browser's Basic-auth box on `/vicidial/`, agents
+    get the campaign picker and one POST to `/agc/vicidial.php`. API clients with their own
+    Basic credentials are untouched. One php-fpm `auto_prepend_file` line; `rollback`
+    restores stock sign-in. `install-agent-lb.sh --sticky` (cookie `GXLB`) for admins who
+    sign in through the LB name.
   - Role installer: writes the hand-off targets (`inc/genx-signin.inc.php`; `INSTALL_GENX_UI`
     picks `/genx/...` or the classic pages; `GENX_PORTAL_AGENT_URL`/`GENX_PORTAL_ADMIN_URL`
     override), and `GENX_LB_PRIVATE_IP` writes mod_remoteip for agent boxes behind an LB.

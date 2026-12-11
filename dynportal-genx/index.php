@@ -3,12 +3,15 @@
 # IPs that are not allowed yet). Ported from GenX Switch V1 W53 L-GLOGIN, with this repo's GenX Contact Center look.
 # The user signs in once here: signin.php checks the account exactly like valid8.php and allows this network (the
 # VICIBOX row), then this page waits (polls) until the sign-in host (443) and, for agents, the webphone host (8089)
-# answer, and then opens the agent or admin sign-in. That page asks for the password again: this repo has no
-# single-password hand-off target (see README "One-link sign-in"). The password is sent to signin.php only and is
-# dropped from the page at once: never in a URL, cookie or storage.
+# answer. With the single sign-on installed on the target (tools/install-genx-sso.sh: /vicidial/glogin.php) it then
+# hands the same credentials to glogin.php in one top-level POST, so nobody types them twice; the password lives only
+# in this page's JS memory until then: never in a URL, cookie or storage. Any other target is opened with a plain
+# navigation and asks for the password again (see README "One-link sign-in").
+# Referrer-Policy strict-origin-when-cross-origin, not no-referrer/same-origin: the hand-off POST must carry a real
+# Origin (glogin.php checks it); cross-origin requests get the origin only, never the path.
 header('Cache-Control: no-store');
 header('X-Frame-Options: DENY');
-header('Referrer-Policy: same-origin');
+header('Referrer-Policy: strict-origin-when-cross-origin');
 $h = function ($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); };
 ?><!DOCTYPE html>
 <html lang="en">
@@ -159,7 +162,7 @@ $h = function ($s) { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); 
 var $=function(i){return document.getElementById(i)};
 var form=$("gx-form"),user=$("gx-user"),pass=$("gx-pass"),go=$("gx-go"),err=$("gx-err");
 var wait=$("gx-wait"),steps=$("gx-steps"),werr=$("gx-wait-err"),wbtns=$("gx-wait-btns"),wnote=$("gx-wait-note");
-var CAP=30000,TICK=1000,TIMEOUT=1500,res=null,timer=null,started=0,busy=false;
+var CAP=30000,TICK=1000,TIMEOUT=1500,cred=null,res=null,timer=null,started=0,busy=false;
 try{if(localStorage.getItem("genx-portal-mode")==="admin"){form.querySelector("input[value=admin]").checked=true}}catch(e){}
 function mode(){var r=form.querySelector("input[name=mode]:checked");return r?r.value:"agent"}
 function showErr(m){err.textContent=m;err.hidden=!m}
@@ -176,8 +179,14 @@ function probe(p){
 function paint(){steps.innerHTML="";res.probes.forEach(function(p){var li=document.createElement("li");li.className=p.ok?"ok":"wait";
  var d=document.createElement("span");d.className="dot";li.appendChild(d);
  li.appendChild(document.createTextNode((p.name==="Phone"?"Phone connection":"Sign-in page")+(p.ok?": ready":": waiting")));steps.appendChild(li)})}
-/* Open the agent / admin sign-in (it asks for the password again: no single-password hand-off in this repo). */
-function handoff(){if(timer){clearTimeout(timer);timer=null}if(res&&res.target){window.location.assign(res.target)}}
+/* Hand the credentials to glogin.php (single sign-on): one top-level POST, then forget them. Any other target: plain navigation. */
+function handoff(){if(timer){clearTimeout(timer);timer=null}
+ if(!res||!res.target){return}
+ if(res.handoff!=="post"||!cred){cred=null;window.location.assign(res.target);return}
+ var f=document.createElement("form");f.method="post";f.action=res.target;f.style.display="none";
+ var add=function(n,v){var i=document.createElement("input");i.type="hidden";i.name=n;i.value=v;f.appendChild(i)};
+ add("user",cred.u);add("pass",cred.p);add("gx_portal","1");if(res.role==="agent"){add("agent","1")}
+ document.body.appendChild(f);cred=null;f.submit()}
 function done(){$("gx-title").textContent="Access is open";wbtns.hidden=true;handoff()}
 function tick(){
  if(res.probes.every(function(p){return p.ok})){done();return}
@@ -192,19 +201,19 @@ form.addEventListener("submit",function(e){e.preventDefault();if(busy)return;
  var u=user.value.trim(),p=pass.value,m=mode();if(!u||!p){showErr("Enter your user ID and password.");return}
  busy=true;go.disabled=true;showErr("");
  try{localStorage.setItem("genx-portal-mode",m)}catch(e){}
- var body=new URLSearchParams();body.set("user",u);body.set("pass",p);body.set("mode",m);p=null;
+ var body=new URLSearchParams();body.set("user",u);body.set("pass",p);body.set("mode",m);
  fetch("signin.php",{method:"POST",headers:{"X-GenX-Portal":"1"},body:body,credentials:"same-origin",cache:"no-store"})
  .then(function(r){return r.json()}).then(function(j){busy=false;go.disabled=false;pass.value="";
-  if(!j||!j.ok){showErr((j&&j.msg)||"Sign-in failed. Try again.");pass.focus();return}
-  res=j;form.hidden=true;wait.hidden=false;
+  if(!j||!j.ok){p=null;showErr((j&&j.msg)||"Sign-in failed. Try again.");pass.focus();return}
+  if(j.handoff==="post"&&j.role!=="none"){cred={u:u,p:p}}p=null;res=j;form.hidden=true;wait.hidden=false;
   var n=[];if(j.note){n.push(j.note)}
   if(j.allowed==="unknown-ip"){n.push("Your network address could not be confirmed, so it was not allowed automatically. Ask your administrator to allow it.")}
   if(j.role==="none"){$("gx-title").textContent="This network is allowed";n.push("Access starts within a minute. Open your agent or admin link to sign in.");wnote.textContent=n.join(" ");return}
   $("gx-title").textContent="Opening your access";
-  n.push("Allowing this network. This usually takes a few seconds. The "+(j.role==="admin"?"admin":"agent")+" sign-in page opens next; sign in there with the same user ID and password.");
+  n.push("Allowing this network. This usually takes a few seconds."+(j.handoff==="post"?"":" The "+(j.role==="admin"?"admin":"agent")+" sign-in page opens next; sign in there with the same user ID and password."));
   wnote.textContent=n.join(" ");
   startPoll()})
- .catch(function(){busy=false;go.disabled=false;pass.value="";showErr("Sign-in is not reachable right now. Try again in a minute.")})});
+ .catch(function(){busy=false;go.disabled=false;pass.value="";p=null;cred=null;showErr("Sign-in is not reachable right now. Try again in a minute.")})});
 var b=$("gx-showpw"),c=$("gx-caps");
 b.addEventListener("click",function(){var s=pass.type==="password";pass.type=s?"text":"password";b.textContent=s?"Hide":"Show";b.setAttribute("aria-pressed",s?"true":"false")});
 pass.addEventListener("keyup",function(e){if(e.getModifierState)c.hidden=!e.getModifierState("CapsLock")});

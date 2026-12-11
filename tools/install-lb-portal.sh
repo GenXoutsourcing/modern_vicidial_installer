@@ -1,8 +1,9 @@
 #!/bin/bash
 # One-link sign-in on the agent LB. Unknown IPs that open https://<login fqdn>/ (or any https://<lb fqdn>/ page)
 # get the GenX Contact Center sign-in portal; after a good sign-in the VB-firewall cron whitelists the IP and the
-# same URL reaches the real agent boxes. Users still type their password twice (portal, then the VICIdial/GenX
-# sign-in): see README.md "One-link sign-in".
+# same URL reaches the real agent boxes. With the single sign-on on the web boxes (tools/install-genx-sso.sh) and
+# --agent-url/--admin-url pointing at their /vicidial/glogin.php, the password is typed once: see README.md
+# "One-link sign-in and single sign-on".
 #
 #   bash tools/install-lb-portal.sh portal   --fqdn <lb fqdn> --agent-url <url> --admin-url <url> [--dry-run]
 #   bash tools/install-lb-portal.sh firewall [--dry-run]        firewalld: non-whitelisted 443 -> 446 (permanent)
@@ -70,8 +71,8 @@ backup() {
 
 do_portal() {
     [ -n "$FQDN" ] && valid_fqdn "$FQDN" || die "--fqdn <lb fqdn> is required"
-    valid_url "$AGENT_URL" || die "--agent-url must be a plain https:// URL (where agents sign in, e.g. https://<lb fqdn>/genx/agent)"
-    valid_url "$ADMIN_URL" || die "--admin-url must be a plain https:// URL (where admins sign in, e.g. https://<admin fqdn>/genx/)"
+    valid_url "$AGENT_URL" || die "--agent-url must be a plain https:// URL (where agents sign in, e.g. https://<lb fqdn>/vicidial/glogin.php?agent=1)"
+    valid_url "$ADMIN_URL" || die "--admin-url must be a plain https:// URL (where admins sign in, e.g. https://<admin fqdn>/vicidial/glogin.php)"
     [ "$DRY_RUN" = 1 ] || [ "$(id -u)" = 0 ] || die "run as root (or --dry-run)"
     [ -f "$ZIP" ] || die "missing $ZIP"
     [ -f /etc/astguiclient.conf ] || die "/etc/astguiclient.conf missing (the portal uses VB-firewall's DB login)"
