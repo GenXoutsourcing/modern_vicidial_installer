@@ -11,6 +11,14 @@ the sign-in page). Tag releases as `v<version>` on this repo.
 
 ## Unreleased
 
+- **Role installer: non-dialers get no balance dialing.** Servers without the
+  telephony role (primary DB, replicas, web, LB, api, archive) are now
+  registered with `vicidial_balance_active='N'`, `max_vicidial_trunks=0`,
+  `outbound_calls_per_second=0`, in both `join_register_server()` and
+  `apply_vicidial_database_defaults()`. Telephony keeps Y/125/10.
+  `active_asterisk_server='Y'` stays on every role for the AST_update
+  heartbeat. Previously every role got Y/125/10 and had to be fixed by hand.
+
 - **Role installer: private-network clusters** (for the Quintessa 15-server
   build, not yet run on a server). `VICIDIAL_SERVER_IP` sets the address used
   as `servers.server_ip` (conferences, phones, astguiclient.conf, IAX peers,
