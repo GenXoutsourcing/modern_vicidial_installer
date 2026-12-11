@@ -353,7 +353,8 @@ EOF
 # The hand-made hooks of the Quintessa conversion do the same as genx-acme-*/haproxy-pem.sh; move them aside so
 # 80/tcp and the pem are not handled twice.
 for old in "$HOOK_DIR/pre/open-acme-port" "$HOOK_DIR/post/close-acme-port" "$HOOK_DIR/deploy/haproxy-combine"; do
-    [ -f "$old" ] && run mv -f "$old" "$old.replaced-by-genx"
+    # certbot runs every EXECUTABLE file in a hook directory, whatever its name: rename and drop the x bit.
+    if [ -f "$old" ]; then run mv -f "$old" "$old.replaced-by-genx"; run chmod 0644 "$old.replaced-by-genx"; fi
 done
 
 # 3. Certificate. No cert yet: run HAProxy with only the :80 ACME frontend, open 80 at runtime, issue on 8888.
