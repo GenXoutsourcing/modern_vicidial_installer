@@ -32,6 +32,12 @@ VICIDIAL_DB_NAME="${VICIDIAL_DB_NAME:-asterisk}"
 VICIDIAL_DB_PORT="${VICIDIAL_DB_PORT:-3306}"
 VICIDIAL_SERVER_ID="${VICIDIAL_SERVER_ID:-}"
 VICIDIAL_EXTERNAL_IP="${VICIDIAL_EXTERNAL_IP:-}"
+# Private-network clusters: set VICIDIAL_SERVER_IP to this box's private
+# (VLAN) address so servers.server_ip, conferences, phones and astguiclient.conf
+# use it, and VICIDIAL_EXTERNAL_IP to its public address for PJSIP
+# external_media/signaling_address and servers.external_server_ip.
+# Both default to the first address of `hostname -I` (old behaviour).
+VICIDIAL_SERVER_IP="${VICIDIAL_SERVER_IP:-}"
 VICIDIAL_ARCHIVE_HOST="${VICIDIAL_ARCHIVE_HOST:-X}"
 VICIDIAL_ARCHIVE_USER="${VICIDIAL_ARCHIVE_USER:-cronarchive}"
 VICIDIAL_ARCHIVE_PASS="${VICIDIAL_ARCHIVE_PASS:-archive1234}"
@@ -980,6 +986,28 @@ configure_pjsip_external_ip() {
     sed -i "s/^\([[:space:]]*external_signaling_address[[:space:]]*=[[:space:]]*\).*/\1${server_ip}/" "$pjsip_conf"
 }
 
+# Private-network clusters (VICIDIAL_SERVER_IP != VICIDIAL_EXTERNAL_IP): record
+# the public address on this server's row so VICIdial hands it to callers that
+# sit outside the private network. Runs after the WebRTC step and the final
+# defaults pass, which both rewrite servers columns. No-op on single-IP boxes.
+# phones.use_external_server_ip stays 'N' (see join_register_server).
+apply_external_ip_settings() {
+    local ext_ip="${VICIDIAL_EXTERNAL_IP:-$ip_address}"
+    if [ "$ext_ip" = "$ip_address" ]; then
+        return 0
+    fi
+    echo "Private server_ip ${ip_address}; recording external IP ${ext_ip} on its servers row."
+    "${MYSQL[@]}" "$VICIDIAL_DB_NAME" <<EXTIP
+UPDATE servers
+SET external_server_ip='${ext_ip}',
+    external_web_socket_url=web_socket_url
+WHERE server_ip='${ip_address}';
+INSERT INTO vicidial_ip_list_entries (ip_list_id, ip_address)
+SELECT 'ViciWhite', '${ext_ip}' FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM vicidial_ip_list_entries WHERE ip_list_id='ViciWhite' AND ip_address='${ext_ip}');
+EXTIP
+}
+
 configure_dynportal_defaults() {
     local redirect_url="https://${DOMAINNAME}/vicidial/welcome.php"
 
@@ -1539,7 +1567,15 @@ hostnamectl set-hostname "$hostname"
 hostname=$(hostname | awk '{print $1}')
 printf 'Hostname\t: %s\n' "$hostname"
 # Retrieve the IP address
-ip_address=$(hostname -I | awk '{print $1}')
+if [ -n "$VICIDIAL_SERVER_IP" ]; then
+    if ! ip -o -4 addr show | awk '{print $4}' | cut -d/ -f1 | grep -qxF "$VICIDIAL_SERVER_IP"; then
+        echo "ERROR: VICIDIAL_SERVER_IP=$VICIDIAL_SERVER_IP is not configured on any local interface."
+        exit 1
+    fi
+    ip_address="$VICIDIAL_SERVER_IP"
+else
+    ip_address=$(hostname -I | awk '{print $1}')
+fi
 printf 'IP Address\t: %s\n' "$ip_address"
 echo "**************************************************************************"
 
@@ -2379,7 +2415,7 @@ fi
 # After the LAST install.pl run (both branches above), since install.pl re-copies the stock files.
 bash "$SCRIPT_DIR/tools/patch-audio-store-sync.sh" || exit 1
 
-configure_pjsip_external_ip "$ip_address"
+configure_pjsip_external_ip "${VICIDIAL_EXTERNAL_IP:-$ip_address}"
 
 # Point the REPORT/backup FTP target at the cluster archive when one is configured,
 # so ADMIN_backup.pl --ftp and report exports land on the archive server.
@@ -3007,6 +3043,8 @@ if [ "$ROLE_WEB" = "yes" ] && [ "$INSTALL_GENX_UI" = "yes" ]; then
     echo "Installing GenX modern UI (admin + agent)..."
     bash "$SCRIPT_DIR/install-genx-ui.sh"
 fi
+
+apply_external_ip_settings
 
 register_selected_vicibox_roles
 
