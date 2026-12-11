@@ -578,6 +578,7 @@ fetch_archive_settings() {
 join_register_server() {
     local server_name existing src_ip conf_src
     local ast_active ast_ver agent_login gen_conf websock
+    local balance trunks cps
 
     server_name=$(printf '%s' "$VICIDIAL_SERVER_ID" | tr -cd 'A-Za-z0-9_-' | cut -c1-10)
     local auto_restart
@@ -588,8 +589,12 @@ join_register_server() {
     if [ "$ROLE_TELEPHONY" = "yes" ]; then
         ast_active="Y"; ast_ver="18.21.1-vici"; agent_login="Y"; gen_conf="Y"; auto_restart="Y"
         websock="wss://${DOMAINNAME}:8089/ws"
+        balance="Y"; trunks=125; cps=10
     else
         ast_active="Y"; ast_ver="18.21.1-vici"; agent_login="N"; gen_conf="N"; auto_restart="Y"; websock=""
+        # Non-dialers (DB, web, LB, api, archive) must never take balance
+        # calls: balance dialing off, 0 trunks, 0 cps.
+        balance="N"; trunks=0; cps=0
     fi
 
     # Every cluster member gets a servers-table entry (slave DB and archive
@@ -632,8 +637,9 @@ UPDATE _new_server SET
     generate_vicidial_conf='${gen_conf}',
     rebuild_conf_files='${gen_conf}',
     auto_restart_asterisk='${auto_restart}',
-    vicidial_balance_active='${ast_active}',
-    max_vicidial_trunks=125,
+    vicidial_balance_active='${balance}',
+    max_vicidial_trunks=${trunks},
+    outbound_calls_per_second=${cps},
     web_socket_url='${websock}';
 INSERT INTO servers SELECT * FROM _new_server;
 JOINSRV
@@ -1084,12 +1090,16 @@ apply_vicidial_database_defaults() {
     local cert_domain=$2
     local server_id
     local ast_active="N" ast_ver="18.21.1-vici" auto_restart="N" agent_login="N"
+    # Balance dialing, trunks and cps are telephony-only; every other role
+    # gets N/0/0 so it can never be picked for balance calls.
+    local balance="N" trunks=0 cps=0
 
     # Asterisk runs on every role so AST_update.pl can keep the 1s heartbeat;
     # agent_login stays telephony-only (see join_register_server for why).
     ast_active="Y"; auto_restart="Y"
     if [ "$ROLE_TELEPHONY" = "yes" ]; then
         agent_login="Y"
+        balance="Y"; trunks=125; cps=10
     fi
 
     server_id=$(printf '%s' "${cert_domain%%.*}" | tr '[:lower:]' '[:upper:]' | cut -c1-10)
@@ -1111,9 +1121,9 @@ SET server_id='${server_id}',
     active_agent_login_server='${agent_login}',
     generate_vicidial_conf='${ast_active}',
     rebuild_conf_files='${ast_active}',
-    vicidial_balance_active='${ast_active}',
-    max_vicidial_trunks=125,
-    outbound_calls_per_second=10,
+    vicidial_balance_active='${balance}',
+    max_vicidial_trunks=${trunks},
+    outbound_calls_per_second=${cps},
     recording_web_link='ALT_IP',
     alt_server_ip='${cert_domain}',
     conf_engine='CONFBRIDGE',
