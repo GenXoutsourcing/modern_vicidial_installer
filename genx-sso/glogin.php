@@ -249,7 +249,10 @@ if ($agent_post) $title = $via_agent ? 'Choose your campaign' : 'No administrato
 <?php if ($agent_post) {
     $other = '/vicidial/glogin.php?logout=1' . ($via_agent ? '&agent=1' : ''); ?>
     <?php if (!$via_agent) { ?><div class="message error" role="alert">The account <?php echo $h($agent_post['VD_login']); ?> cannot open the admin area. Nothing has been started for this account.</div><?php } ?>
-    <form method="post" action="/agc/vicidial.php">
+    <form method="post" action="/agc/vicidial.php" id="gx-agent-form">
+      <?php /* The stock agent screen sizes itself from these (its own login form fills them the same way); empty = a small fixed layout. */ ?>
+      <input type="hidden" name="JS_browser_height" id="JS_browser_height" value="">
+      <input type="hidden" name="JS_browser_width" id="JS_browser_width" value="">
       <input type="hidden" name="VD_login" value="<?php echo $h($agent_post['VD_login']); ?>">
       <input type="hidden" name="VD_pass" value="<?php echo $h($agent_post['VD_pass']); ?>">
       <?php if (!$via_agent) { ?><p class="hint">To take calls, open the agent screen. Otherwise sign in with an administrator account.</p><?php } ?>
@@ -287,6 +290,11 @@ if ($agent_post) $title = $via_agent ? 'Choose your campaign' : 'No administrato
     <div class="host"><?php echo $h(preg_replace('/[^A-Za-z0-9.:-]/', '', (string) ($_SERVER['HTTP_HOST'] ?? ''))); ?></div>
     <div class="footer">&copy; <?php echo date('Y'); ?> GenX Contact Center &mdash; All rights reserved.</div>
   </div>
+<script>(function(){
+var af=document.getElementById("gx-agent-form");
+if(af){var dim=function(){document.getElementById("JS_browser_width").value=window.innerWidth;document.getElementById("JS_browser_height").value=window.innerHeight};
+ dim();window.addEventListener("resize",dim);af.addEventListener("submit",dim)}
+})();</script>
 <script>(function(){
 var pass=document.getElementById("gx-pass"),b=document.getElementById("gx-showpw"),c=document.getElementById("gx-caps");
 if(!pass||!b){return}
