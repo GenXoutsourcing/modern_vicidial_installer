@@ -11,6 +11,15 @@ the sign-in page). Tag releases as `v<version>` on this repo.
 
 ## Unreleased
 
+- **Role installer: webphone 9176 is a phones_alias.** New
+  `sync_webphone_alias()`, called from `apply_vicidial_database_defaults()` and
+  `join_register_server()`, gives each telephony server its own WebRTC member
+  (`9176a`, `9176b`, ... with dialplan `9176`, `19176`, `29176`, ...) and keeps
+  alias `9176` (users' `phone_login`) listing them. It removes bare `9176`
+  webphones from non-agent-login servers and converts legacy bare rows, so it
+  also repairs older clusters on rerun or join. Previously a bare `9176` row
+  was copied onto every server, including the DB, with no alias, and WebRTC
+  registration could fail (Quintessa 2026-12-11).
 - **Role installer: non-dialers get no balance dialing.** Servers without the
   telephony role (primary DB, replicas, web, LB, api, archive) are now
   registered with `vicidial_balance_active='N'`, `max_vicidial_trunks=0`,
