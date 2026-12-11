@@ -672,27 +672,11 @@ INSERT IGNORE INTO vicidial_conferences SELECT * FROM _c2;
 CREATE TEMPORARY TABLE _c3 AS SELECT * FROM vicidial_confbridges WHERE server_ip='${conf_src}';
 UPDATE _c3 SET server_ip='${ip_address}', extension='', leave_3way='0', leave_3way_datetime=NULL;
 INSERT IGNORE INTO vicidial_confbridges SELECT * FROM _c3;
-CREATE TEMPORARY TABLE _p AS SELECT * FROM phones WHERE is_webphone='Y' LIMIT 1;
--- use_external_server_ip='N' pinned: 'Y' breaks webphone WSS connections
--- (browser is sent the raw external IP, cert CN mismatch) and the clone
--- would inherit it from a bad template phone (hit on BDA 2026-08-05).
-UPDATE _p SET server_ip='${ip_address}', use_external_server_ip='N';
-INSERT IGNORE INTO phones SELECT * FROM _p;
-INSERT INTO phones
-    (extension, dialplan_number, voicemail_id, server_ip,
-     login, pass, active, protocol, template_id,
-     conf_secret, is_webphone, use_external_server_ip, user_group)
-SELECT
-    '9176', '9176', '9176', '${ip_address}',
-    '9176', default_phone_login_password, 'Y', 'SIP', 'WEBRTC',
-    default_phone_registration_password, 'Y', 'N', '---ALL---'
-FROM system_settings
-WHERE NOT EXISTS (SELECT 1 FROM phones WHERE server_ip='${ip_address}' AND is_webphone='Y')
-LIMIT 1;
 INSERT IGNORE INTO server_updater SET server_ip='${ip_address}', last_update=NOW();
 JOINCONF
-        echo "Copied conference ranges and webphone template from ${conf_src} to ${ip_address}."
+        echo "Copied conference ranges from ${conf_src} to ${ip_address}."
     fi
+    sync_webphone_alias "$ip_address"
 
     "${MYSQL[@]}" "$VICIDIAL_DB_NAME" -e "INSERT INTO vicidial_ip_list_entries (ip_list_id, ip_address) SELECT 'ViciWhite', '${ip_address}' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM vicidial_ip_list_entries WHERE ip_list_id='ViciWhite' AND ip_address='${ip_address}');"
 }
@@ -1236,33 +1220,7 @@ ON DUPLICATE KEY UPDATE
     user_group=VALUES(user_group),
     template_contents=VALUES(template_contents);
 
-INSERT INTO phones
-    (extension, dialplan_number, voicemail_id, phone_ip, computer_ip, server_ip,
-     login, pass, active, protocol, login_user, login_pass, template_id,
-     conf_secret, is_webphone, use_external_server_ip, user_group)
-SELECT
-    '9176', '9176', '9176', NULL, NULL, '${server_ip}',
-    '9176', default_phone_login_password, 'Y', 'SIP', NULL, NULL, 'WEBRTC',
-    default_phone_registration_password, 'Y', 'N', '---ALL---'
-FROM system_settings
-WHERE '${ast_active}' = 'Y'
-LIMIT 1
-ON DUPLICATE KEY UPDATE
-    dialplan_number=VALUES(dialplan_number),
-    voicemail_id=VALUES(voicemail_id),
-    phone_ip=VALUES(phone_ip),
-    computer_ip=VALUES(computer_ip),
-    login=VALUES(login),
-    pass=VALUES(pass),
-    active=VALUES(active),
-    protocol=VALUES(protocol),
-    login_user=VALUES(login_user),
-    login_pass=VALUES(login_pass),
-    template_id=VALUES(template_id),
-    conf_secret=VALUES(conf_secret),
-    is_webphone=VALUES(is_webphone),
-    user_group=VALUES(user_group);
-
+-- The 9176 webphone itself is created by sync_webphone_alias after this block.
 UPDATE vicidial_users vu
 JOIN system_settings ss
 SET vu.phone_login='9176',
@@ -1360,7 +1318,93 @@ WHERE user='6666' AND pass='1234';
 UPDATE system_settings SET first_login_trigger='N' WHERE '${FORCE_6666_CHANGE}'='Y';
 MYSQLDEFAULTS
 
+    sync_webphone_alias "$server_ip"
     apply_genx_role_hierarchy
+}
+
+# Webphone 9176 as a phones_alias. Users log in with phone_login=9176. The
+# alias is named 9176 and its members are one WebRTC phone per telephony
+# server: 9176a, 9176b, ..., with dialplan_number 9176, 19176, 29176 and so on
+# (letter index as the prefix). Copying a bare 9176 row onto every server left
+# several phones sharing one login and no alias. The agent screen could pick a
+# row on a box with no Asterisk/WSS (the DB server), and the browser never
+# registered (Quintessa 2026-12-11; same defect as MeetingsTech).
+# Idempotent: run from the primary defaults (every pass) and from every join.
+# - Removes bare 9176 webphones from servers that are not agent-login
+#   (telephony) servers.
+# - Turns a bare 9176 on a telephony server into the next free member, or
+#   drops it if that server already has a member (older installs/clusters).
+# - Adds a member for this server when it has the Telephony role.
+# - Rebuilds the alias's logins_list from the members that exist.
+sync_webphone_alias() {
+    local this_ip=$1
+    local db=("${MYSQL[@]}" "$VICIDIAL_DB_NAME")
+    local letters=(a b c d e f g h i j k l m n o p q r s t u v w x y z)
+    local ips ip member used letter idx dialplan pass secret changed=""
+
+    "${db[@]}" -e "DELETE p FROM phones p JOIN servers s ON s.server_ip=p.server_ip WHERE p.login='9176' AND p.is_webphone='Y' AND s.active_agent_login_server<>'Y';"
+
+    ips=$("${db[@]}" -Nse "SELECT DISTINCT p.server_ip FROM phones p JOIN servers s ON s.server_ip=p.server_ip WHERE p.login='9176' AND p.is_webphone='Y' AND s.active_agent_login_server='Y' ORDER BY INET_ATON(p.server_ip);")
+    if [ "$ROLE_TELEPHONY" = "yes" ]; then
+        ips=$(printf '%s\n%s\n' "$ips" "$this_ip" | awk 'NF && !seen[$0]++')
+    fi
+
+    # Members reuse the password of an existing 9176-family webphone so a
+    # site-changed password carries over; system defaults otherwise.
+    read -r pass secret < <("${db[@]}" -Nse "SELECT pass, conf_secret FROM phones WHERE login REGEXP '^9176[a-z]?\$' AND is_webphone='Y' ORDER BY login LIMIT 1;")
+    if [ -z "$pass" ]; then
+        read -r pass secret < <("${db[@]}" -Nse "SELECT default_phone_login_password, default_phone_registration_password FROM system_settings LIMIT 1;")
+    fi
+
+    for ip in $ips; do
+        member=$("${db[@]}" -Nse "SELECT login FROM phones WHERE server_ip='${ip}' AND login REGEXP '^9176[a-z]\$' LIMIT 1;")
+        if [ -n "$member" ]; then
+            "${db[@]}" -e "DELETE FROM phones WHERE server_ip='${ip}' AND login='9176' AND is_webphone='Y';"
+            changed="${changed:+${changed},}'${ip}'"
+            continue
+        fi
+        used=" $("${db[@]}" -Nse "SELECT login FROM phones WHERE login REGEXP '^9176[a-z]\$';" | tr '\n' ' ') "
+        letter=""
+        for idx in "${!letters[@]}"; do
+            if [[ "$used" != *" 9176${letters[$idx]} "* ]]; then letter=${letters[$idx]}; break; fi
+        done
+        if [ -z "$letter" ]; then
+            echo "WARNING: no free 9176 webphone letter left for ${ip}; skipping."
+            continue
+        fi
+        if [ "$idx" -eq 0 ]; then dialplan="9176"; else dialplan="${idx}9176"; fi
+        member="9176${letter}"
+        # use_external_server_ip='N' pinned: 'Y' breaks webphone WSS connections
+        # (browser is sent the raw external IP, cert CN mismatch; BDA 2026-08-05).
+        "${db[@]}" <<WEBPHONE
+UPDATE phones SET extension='${member}', login='${member}', dialplan_number='${dialplan}',
+    is_webphone='Y', use_external_server_ip='N', template_id='WEBRTC'
+WHERE server_ip='${ip}' AND login='9176' AND is_webphone='Y'
+LIMIT 1;
+INSERT INTO phones
+    (extension, dialplan_number, voicemail_id, server_ip,
+     login, pass, active, protocol, template_id,
+     conf_secret, is_webphone, use_external_server_ip, user_group)
+SELECT '${member}', '${dialplan}', '9176', '${ip}',
+    '${member}', '${pass}', 'Y', 'SIP', 'WEBRTC',
+    '${secret}', 'Y', 'N', '---ALL---'
+FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM phones WHERE server_ip='${ip}' AND login='${member}');
+WEBPHONE
+        echo "Webphone ${member} (dialplan ${dialplan}) on ${ip}."
+        changed="${changed:+${changed},}'${ip}'"
+    done
+
+    "${db[@]}" <<WEBALIAS
+INSERT INTO phones_alias (alias_id, alias_name, logins_list, user_group)
+SELECT '9176', 'WebRTC 9176 alias', GROUP_CONCAT(login ORDER BY login SEPARATOR ','), '---ALL---'
+FROM phones WHERE login REGEXP '^9176[a-z]\$' AND is_webphone='Y'
+HAVING COUNT(*) > 0
+ON DUPLICATE KEY UPDATE logins_list=VALUES(logins_list);
+WEBALIAS
+    if [ -n "$changed" ]; then
+        "${db[@]}" -e "UPDATE servers SET rebuild_conf_files='Y' WHERE server_ip IN (${changed});"
+    fi
 }
 
 # GenX role hierarchy: SUPERADMIN (GenX technicians, full access), ADMIN
