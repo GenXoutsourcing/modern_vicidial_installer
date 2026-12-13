@@ -66,6 +66,10 @@ GENX_PORTAL_ADMIN_URL="${GENX_PORTAL_ADMIN_URL:-}"
 # sign-in portal of the cluster (login FQDN, e.g. https://login.example.com/); empty = this box's own :446 portal.
 GENX_SSO="${GENX_SSO:-no}"
 GENX_PORTAL_URL="${GENX_PORTAL_URL:-}"
+# Port 446 (this box's own DynPortal) in firewalld zone public: auto = open, except when the cluster has its own sign-in
+# portal (GENX_PORTAL_URL set: the login link on the agent LB is the only door, so 446 stays closed here); yes / no force it.
+# An LB without a login link (GENX_LB_PRIVATE_IP only) keeps 446 open: that LB sends :446 on to the agent boxes.
+GENX_PUBLIC_446="${GENX_PUBLIC_446:-auto}"
 INSTALL_GENX_UI="${INSTALL_GENX_UI:-yes}"
 ARCHIVE_RETENTION_DAYS="${ARCHIVE_RETENTION_DAYS:-0}"
 EXTRA_WHITELIST_IPS="${EXTRA_WHITELIST_IPS:-}"
@@ -2881,7 +2885,18 @@ chmod +x /usr/bin/aggregate
 cp -f /home/VB-firewall /usr/bin/
 chmod +x /usr/bin/VB-firewall
 
-firewall-offline-cmd --add-port=446/tcp --zone=public
+case "$GENX_PUBLIC_446" in
+    yes|no) open_446="$GENX_PUBLIC_446" ;;
+    auto) if [ -n "${GENX_PORTAL_URL:-}" ]; then open_446=no; else open_446=yes; fi ;;
+    *) echo "ERROR: GENX_PUBLIC_446 must be auto, yes or no (got: $GENX_PUBLIC_446). Install stopped."; exit 1 ;;
+esac
+if [ "$open_446" = yes ]; then
+    firewall-offline-cmd --add-port=446/tcp --zone=public
+else
+    # The shipped public.xml does not carry 446; remove it anyway in case this is a re-run on a box that had it.
+    firewall-offline-cmd --remove-port=446/tcp --zone=public >/dev/null 2>&1 || true
+    echo "Port 446 stays closed in zone public: sign-in is on ${GENX_PORTAL_URL:-the cluster portal} (GENX_PUBLIC_446=$GENX_PUBLIC_446)."
+fi
 
 # If firewalld is already running it still has the distro-default zones loaded,
 # and the next firewall-cmd --permanent would write that stale config back over

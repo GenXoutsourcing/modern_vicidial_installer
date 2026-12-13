@@ -55,7 +55,7 @@ the sign-in page). Tag releases as `v<version>` on this repo.
   GenX modern UI) the target asks for it again.
   - **Single sign-on for the stock pages** (`genx-sso/glogin.php` + login shim `gprepend.php`,
     `tools/install-genx-sso.sh install|check|rollback`; role installer `GENX_SSO=yes`, default
-    `no`, with `GENX_PORTAL_URL`). The portal posts the credentials once to `glogin.php`;
+    `no`, with `GENX_PORTAL_URL`; with a portal URL the role installer no longer opens 446 on that box, see `GENX_PUBLIC_446`). The portal posts the credentials once to `glogin.php`;
     admins get a session that replaces the browser's Basic-auth box on `/vicidial/`, agents
     get the campaign picker and one POST to `/agc/vicidial.php`. API clients with their own
     Basic credentials are untouched. One php-fpm `auto_prepend_file` line; `rollback`

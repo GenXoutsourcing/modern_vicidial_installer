@@ -183,7 +183,7 @@ The role installer copies the portal page into `:446` and writes `inc/genx-signi
 | neither | `https://<host>/agc/vicidial.php` | `https://<DOMAINNAME>/vicidial/welcome.php` | typed again |
 
 `GENX_SSO` defaults to `no` (it changes how the admin pages sign in). `GENX_SSO=yes` also runs
-`tools/install-genx-sso.sh install`; `GENX_PORTAL_URL=https://<login fqdn>/` names the cluster's portal.
+`tools/install-genx-sso.sh install`; `GENX_PORTAL_URL=https://<login fqdn>/` names the cluster's portal; with it set the role installer leaves **port 446 closed** in the public zone of that box (the login link is the only door; `GENX_PUBLIC_446=yes` forces it open, `no` closes it without a portal URL).
 `<host>` is `GENX_PUBLIC_HOST` (agent LB FQDN on agent web boxes) or `DOMAINNAME`. Override the targets with
 `GENX_PORTAL_AGENT_URL` / `GENX_PORTAL_ADMIN_URL` (plain `https://` URLs). The old `valid8.php` page stays on the
 same port. The express installer and `vicidial-main-82.sh` install the portal page but write no targets: it then
@@ -253,6 +253,8 @@ with a console or second session open on the box.
    get the portal on 443 too. Test from a non-whitelisted IP and from a whitelisted one before you tell anyone.
    With `--login-fqdn`, **only the login name is open to a non-whitelisted IP**: the LB name closes the connection
    (and `:446` on the LB name too) until that IP has signed in on the login link.
+   On an existing cluster also close the web boxes' own portal port (agent boxes and admin box), which the role installer
+   opened before: `firewall-cmd --zone=public --remove-port=446/tcp` and the same with `--permanent` (no reload needed).
 7. **Rollback**, newest first: `bash tools/install-lb-portal.sh rollback-firewall`; re-render HAProxy without
    `--local-portal` (or copy back the `haproxy.cfg.pre-genx-lb-*` backup) and reload;
    `bash tools/install-lb-portal.sh rollback-portal` (stops, disables and masks Apache again);
