@@ -54,6 +54,22 @@ MYSQL_SLAVE_SERVER_ID="${MYSQL_SLAVE_SERVER_ID:-2}"
 RECORDINGS_STORAGE="${RECORDINGS_STORAGE:-local}"
 RECORDINGS_FTP_LAYOUT="${RECORDINGS_FTP_LAYOUT:-dated}"
 WEB_IS_SOUND_SERVER="${WEB_IS_SOUND_SERVER:-yes}"
+# Agent web boxes behind an HAProxy agent LB: the LB private IP(s) (space/comma list) allowed to set X-Forwarded-For, and the
+# LB FQDN agents sign in on (used for the one-link sign-in agent target). Both empty = not behind an LB.
+GENX_LB_PRIVATE_IP="${GENX_LB_PRIVATE_IP:-}"
+GENX_PUBLIC_HOST="${GENX_PUBLIC_HOST:-}"
+# One-link sign-in (:446 index.php) hand-off URLs; empty = per INSTALL_GENX_UI, see write_genx_signin_targets.
+GENX_PORTAL_AGENT_URL="${GENX_PORTAL_AGENT_URL:-}"
+GENX_PORTAL_ADMIN_URL="${GENX_PORTAL_ADMIN_URL:-}"
+# Single sign-on for the stock VICIdial pages (tools/install-genx-sso.sh: glogin.php + login shim). yes = one sign-in opens
+# admin or agent screen and the one-link portal hands the password over. Only with INSTALL_GENX_UI=no. GENX_PORTAL_URL = the
+# sign-in portal of the cluster (login FQDN, e.g. https://login.example.com/); empty = this box's own :446 portal.
+GENX_SSO="${GENX_SSO:-no}"
+GENX_PORTAL_URL="${GENX_PORTAL_URL:-}"
+# Port 446 (this box's own DynPortal) in firewalld zone public: auto = open, except when the cluster has its own sign-in
+# portal (GENX_PORTAL_URL set: the login link on the agent LB is the only door, so 446 stays closed here); yes / no force it.
+# An LB without a login link (GENX_LB_PRIVATE_IP only) keeps 446 open: that LB sends :446 on to the agent boxes.
+GENX_PUBLIC_446="${GENX_PUBLIC_446:-auto}"
 INSTALL_GENX_UI="${INSTALL_GENX_UI:-yes}"
 ARCHIVE_RETENTION_DAYS="${ARCHIVE_RETENTION_DAYS:-0}"
 EXTRA_WHITELIST_IPS="${EXTRA_WHITELIST_IPS:-}"
@@ -1014,6 +1030,78 @@ WHERE NOT EXISTS (SELECT 1 FROM vicidial_ip_list_entries WHERE ip_list_id='ViciW
 EXTIP
 }
 
+# One-link sign-in (dynportal index.php/signin.php): where the page hands agents and admins over after the network
+# check. Targets are written to inc/genx-signin.inc.php; without that file signin.php falls back to
+# $PORTAL_redirecturl.
+#   INSTALL_GENX_UI=yes -> agents https://<host>/genx/agent, admins https://<DOMAINNAME>/genx/   (password typed again there)
+#   GENX_SSO=yes        -> agents https://<host>/vicidial/glogin.php?agent=1, admins https://<DOMAINNAME>/vicidial/glogin.php
+#                          (single sign-on: the page posts the password to glogin.php, nobody types it twice)
+#   otherwise           -> agents https://<host>/agc/vicidial.php, admins https://<DOMAINNAME>/vicidial/welcome.php (typed again)
+# <host> = GENX_PUBLIC_HOST (the agent LB FQDN on agent web boxes behind an LB) or DOMAINNAME.
+# GENX_PORTAL_AGENT_URL / GENX_PORTAL_ADMIN_URL override (plain https:// URL).
+write_genx_signin_targets() {
+    local dir=/var/www/vhosts/dynportal/inc agent admin host u
+    [ -d "$dir" ] || return 0
+    host="${GENX_PUBLIC_HOST:-$DOMAINNAME}"
+    if [ "$INSTALL_GENX_UI" = "yes" ]; then
+        agent="https://$host/genx/agent"
+        admin="https://$DOMAINNAME/genx/"
+    elif [ "${GENX_SSO:-no}" = "yes" ]; then
+        agent="https://$host/vicidial/glogin.php?agent=1"
+        admin="https://$DOMAINNAME/vicidial/glogin.php"
+    else
+        agent="https://$host/agc/vicidial.php"
+        admin="https://$DOMAINNAME/vicidial/welcome.php"
+    fi
+    agent="${GENX_PORTAL_AGENT_URL:-$agent}"
+    admin="${GENX_PORTAL_ADMIN_URL:-$admin}"
+    for u in "$agent" "$admin"; do
+        if ! [[ "$u" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._/-]*(\?[A-Za-z0-9=\&_-]*)?$ ]]; then
+            echo "ERROR: GENX_PORTAL_AGENT_URL/GENX_PORTAL_ADMIN_URL must be a plain https:// URL (got an unsupported value). Install stopped."
+            exit 1
+        fi
+    done
+    cat > "$dir/genx-signin.inc.php" <<SIGNIN
+<?php
+// One-link sign-in targets (role installer write_genx_signin_targets).
+\$GENX_SIGNIN_AGENT_URL='$agent';
+\$GENX_SIGNIN_ADMIN_URL='$admin';
+SIGNIN
+    chown root:root "$dir/genx-signin.inc.php"
+    chmod 0644 "$dir/genx-signin.inc.php"
+    php -l "$dir/genx-signin.inc.php" >/dev/null
+    echo "One-link sign-in (:446): agents -> $agent, admins -> $admin"
+}
+
+# Agent web boxes behind an HAProxy agent LB (option forwardfor) would see the LB's private IP as every agent's
+# address (user_log, reports, and the agent's own VB-firewall whitelist renewal). GENX_LB_PRIVATE_IP (space/comma
+# list of IPv4) = the only proxies whose X-Forwarded-For is trusted (mod_remoteip). Empty = no file: a box that is
+# not behind an LB must never trust the header.
+write_genx_remoteip() {
+    local conf=/etc/httpd/conf.d/genx-remoteip.conf ips="" ip
+    for ip in $(printf '%s' "${GENX_LB_PRIVATE_IP:-}" | tr ',' ' '); do
+        if [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+            ips="$ips $ip"
+        else
+            echo "ERROR: GENX_LB_PRIVATE_IP entry is not an IPv4 address: $ip. Install stopped."
+            exit 1
+        fi
+    done
+    [ -n "$ips" ] || return 0
+    install -d -m 0755 /etc/httpd/conf.d
+    cat > "$conf" <<REMOTEIP
+# GenX: the real client IP comes from X-Forwarded-For, but only when the request arrives from the agent
+# load balancer (installer GENX_LB_PRIVATE_IP).
+<IfModule !remoteip_module>
+    LoadModule remoteip_module modules/mod_remoteip.so
+</IfModule>
+RemoteIPHeader X-Forwarded-For
+RemoteIPInternalProxy${ips}
+REMOTEIP
+    chmod 0644 "$conf"
+    echo "Wrote $conf (trusted LB:${ips})."
+}
+
 configure_dynportal_defaults() {
     local redirect_url="https://${DOMAINNAME}/vicidial/welcome.php"
 
@@ -1042,6 +1130,7 @@ with open(path, "w", encoding="utf-8") as handle:
 PY
         php -l /var/www/vhosts/dynportal/inc/defaults.inc.php >/dev/null
     fi
+    write_genx_signin_targets
 }
 
 generate_password_25() {
@@ -2781,6 +2870,9 @@ copy_asset VB-firewall
 
 bash "$SCRIPT_DIR/tools/install-dynportal.sh" /home/dynportal.zip /var/www/vhosts/dynportal
 configure_dynportal_defaults
+if [ "$ROLE_WEB" = "yes" ]; then
+    write_genx_remoteip
+fi
 cp -f /home/firewall.zip /etc/firewalld/
 cd /etc/firewalld/
 unzip -o firewall.zip
@@ -2793,7 +2885,18 @@ chmod +x /usr/bin/aggregate
 cp -f /home/VB-firewall /usr/bin/
 chmod +x /usr/bin/VB-firewall
 
-firewall-offline-cmd --add-port=446/tcp --zone=public
+case "$GENX_PUBLIC_446" in
+    yes|no) open_446="$GENX_PUBLIC_446" ;;
+    auto) if [ -n "${GENX_PORTAL_URL:-}" ]; then open_446=no; else open_446=yes; fi ;;
+    *) echo "ERROR: GENX_PUBLIC_446 must be auto, yes or no (got: $GENX_PUBLIC_446). Install stopped."; exit 1 ;;
+esac
+if [ "$open_446" = yes ]; then
+    firewall-offline-cmd --add-port=446/tcp --zone=public
+else
+    # The shipped public.xml does not carry 446; remove it anyway in case this is a re-run on a box that had it.
+    firewall-offline-cmd --remove-port=446/tcp --zone=public >/dev/null 2>&1 || true
+    echo "Port 446 stays closed in zone public: sign-in is on ${GENX_PORTAL_URL:-the cluster portal} (GENX_PUBLIC_446=$GENX_PUBLIC_446)."
+fi
 
 # If firewalld is already running it still has the distro-default zones loaded,
 # and the next firewall-cmd --permanent would write that stale config back over
@@ -3044,6 +3147,21 @@ fi
 if [ "$ROLE_WEB" = "yes" ] && [ "$INSTALL_GENX_UI" = "yes" ]; then
     echo "Installing GenX modern UI (admin + agent)..."
     bash "$SCRIPT_DIR/install-genx-ui.sh"
+fi
+
+# Single sign-on for the stock pages (GENX_SSO=yes): glogin.php + login shim. A failure leaves stock sign-in in place.
+if [ "$ROLE_WEB" = "yes" ] && [ "${GENX_SSO:-no}" = "yes" ]; then
+    if [ "$INSTALL_GENX_UI" = "yes" ]; then
+        echo "NOTE: GENX_SSO=yes ignored: the GenX modern UI has its own sign-in (INSTALL_GENX_UI=yes)."
+    else
+        sso_args=(install --host "$DOMAINNAME")
+        # No cluster portal given and not behind an LB: this box's own :446 portal is the agent sign-in.
+        sso_portal="$GENX_PORTAL_URL"
+        if [ -z "$sso_portal" ] && [ -z "${GENX_LB_PRIVATE_IP:-}" ]; then sso_portal="https://$DOMAINNAME:446/"; fi
+        if [ -n "$sso_portal" ]; then sso_args+=(--portal-url "$sso_portal"); fi
+        bash "$SCRIPT_DIR/tools/install-genx-sso.sh" "${sso_args[@]}" \
+            || echo "WARNING: single sign-on was not installed (see above); stock sign-in is unchanged. Re-run tools/install-genx-sso.sh install later."
+    fi
 fi
 
 apply_external_ip_settings

@@ -18,6 +18,15 @@ rm -f /etc/httpd/conf.d/viciportal.conf
 chown -R root:root "$root"
 find "$root" -type d -exec chmod 0755 {} +
 find "$root" -type f -exec chmod 0644 {} +
+# One-link sign-in (index.php = DirectoryIndex, signin.php = its JSON step) ships next to the zip, not in it, so
+# valid8.php / dynportal.zip stay untouched. inc/genx-signin.inc.php (targets) is written by the role installer
+# (write_genx_signin_targets) or tools/install-lb-portal.sh; without it signin.php falls back to $PORTAL_redirecturl.
+genx_src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/dynportal-genx"
+if [ -f "$genx_src/index.php" ] && [ -f "$genx_src/signin.php" ]; then
+    install -m 0644 "$genx_src/index.php" "$genx_src/signin.php" "$root/"
+else
+    echo "WARNING: $genx_src missing: the one-link sign-in page is not installed (valid8.php still works)." >&2
+fi
 echo "DynPortal installed in $root (root:root, files 0644)."
 
 # No version banners (S5): Server: Apache only, no X-Powered-By on any vhost. php-fpm/httpd pick these up on restart.
