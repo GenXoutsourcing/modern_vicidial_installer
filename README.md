@@ -251,6 +251,8 @@ with a console or second session open on the box.
 6. **Firewall (last, and the only step that changes who reaches 443).**
    `bash tools/install-lb-portal.sh firewall --dry-run`, then without `--dry-run`. IPs that are not whitelisted now
    get the portal on 443 too. Test from a non-whitelisted IP and from a whitelisted one before you tell anyone.
+   With `--login-fqdn`, **only the login name is open to a non-whitelisted IP**: the LB name closes the connection
+   (and `:446` on the LB name too) until that IP has signed in on the login link.
 7. **Rollback**, newest first: `bash tools/install-lb-portal.sh rollback-firewall`; re-render HAProxy without
    `--local-portal` (or copy back the `haproxy.cfg.pre-genx-lb-*` backup) and reload;
    `bash tools/install-lb-portal.sh rollback-portal` (stops, disables and masks Apache again);

@@ -164,7 +164,7 @@ EOF
 }
 
 render_full() {
-    local i n backup login_rule="" login_resp="" probe_rule="" login_use=""
+    local i n backup login_rule="" login_resp="" probe_rule="" login_use="" login_only=""
     if [ "$LOCAL_PORTAL" = 1 ]; then
         # The access probe: on 443 HAProxy answers it itself (200 image) for every Host but the login name, so the
         # sign-in page's <img> loads only once this IP is whitelisted and 443 reaches HAProxy. A non-whitelisted IP is
@@ -188,6 +188,9 @@ render_full() {
             '    http-request redirect location / code 302 if login_host !login_page !login_asset')
         login_rule=$'\n'"${login_rule#$'\n'}"
         login_use=$'\n    use_backend bk_portal if login_host'
+        # With a login name, the portal answers on that name only: any other Host that lands on 446 (the LB name
+        # from a non-whitelisted IP, forwarded 443 -> 446) gets its connection closed. The probe keeps its 404.
+        login_only=$'\n'"    acl login_host hdr(host),field(1,:) -i $LOGIN_FQDN"$'\n''    http-request reject unless login_host'
         login_resp=$'\n    http-response set-header X-Frame-Options DENY if { var(txn.gx_login) -m bool }'
     fi
     render_head
@@ -222,7 +225,7 @@ frontend fe_dynportal
     http-request set-header X-Forwarded-Proto https
     acl portal_page path / /index.php /signin.php /valid8.php
     acl portal_asset path_reg ^/(css/[A-Za-z0-9._-]+\\.css|images/[A-Za-z0-9._-]+\\.(png|svg))\$
-    http-request return status 404 content-type text/plain string "Not found" if { path $PROBE_PATH }
+    http-request return status 404 content-type text/plain string "Not found" if { path $PROBE_PATH }$login_only
     http-request redirect location / code 302 unless portal_page || portal_asset
     http-response set-header X-Frame-Options DENY
     default_backend bk_portal

@@ -133,6 +133,10 @@ a443="$(printf '%s\n' "$fe443" | grep -E 'acl login_(page|asset)' | sed 's/acl l
 [ -n "$a446" ] && [ "$a446" = "$a443" ] && ok "--login-fqdn: 443 login paths = 446 portal paths" || bad "--login-fqdn path ACLs differ from 446"
 if diff <(printf '%s\n' "$outl" | grep -v -e 'login_' -e 'gx_login' -e 'one-link sign-in: Host') <(printf '%s\n' "$outp") >/dev/null; then
     ok "--login-fqdn: only the login lines are added"; else bad "--login-fqdn changes more than the login lines"; fi
+fe446l="$(printf '%s\n' "$outl" | sed -n '/^frontend fe_dynportal/,/^backend bk_portal/p')"
+p404="$(printf '%s\n' "$fe446l" | grep -n 'status 404' | cut -d: -f1)"; rej="$(printf '%s\n' "$fe446l" | grep -n 'http-request reject unless login_host' | cut -d: -f1)"
+[ -n "$p404" ] && [ -n "$rej" ] && [ "$p404" -lt "$rej" ] && ! printf '%s\n' "$outp" | grep -q 'http-request reject' \
+    && ok "--login-fqdn: 446 answers the login name only (probe 404 first); no reject without it" || bad "--login-fqdn 446 host limit"
 if bash "$T" --render --login-fqdn $LOGIN --fqdn lb.example.com --agent 10.0.0.5:a.example.com >/dev/null 2>&1; then
     bad "accepted --login-fqdn without --local-portal"; else ok "rejects --login-fqdn without --local-portal"; fi
 if bash "$T" --render --local-portal --login-fqdn $LB --fqdn $LB --agent 10.0.0.5:a.example.com >/dev/null 2>&1; then

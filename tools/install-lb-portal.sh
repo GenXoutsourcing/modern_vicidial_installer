@@ -232,9 +232,16 @@ do_check() {
     c() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$@" || true; }
     echo "loopback /            $(c -H "Host: $FQDN" "http://127.0.0.1:$PORT/") (want 200)"
     echo "loopback /inc/        $(c -H "Host: $FQDN" "http://127.0.0.1:$PORT/inc/defaults.inc.php") (want 403)"
-    echo "446 /                 $(c --resolve "$FQDN:446:127.0.0.1" "https://$FQDN:446/") (want 200)"
+    if [ -n "$LOGIN_FQDN" ]; then
+        # With a login name the portal answers on that name only; the LB name on 446 is closed (000) except the probe.
+        echo "446 / (LB name)       $(c --resolve "$FQDN:446:127.0.0.1" "https://$FQDN:446/") (want 000: closed)"
+        echo "446 / (login name)    $(c --resolve "$LOGIN_FQDN:446:127.0.0.1" "https://$LOGIN_FQDN:446/") (want 200)"
+        echo "446 other path        $(c --resolve "$LOGIN_FQDN:446:127.0.0.1" "https://$LOGIN_FQDN:446/vicidial/admin.php") (want 302)"
+    else
+        echo "446 /                 $(c --resolve "$FQDN:446:127.0.0.1" "https://$FQDN:446/") (want 200)"
+        echo "446 other path        $(c --resolve "$FQDN:446:127.0.0.1" "https://$FQDN:446/vicidial/admin.php") (want 302)"
+    fi
     echo "446 probe             $(c --resolve "$FQDN:446:127.0.0.1" "https://$FQDN:446$PROBE_PATH") (want 404)"
-    echo "446 other path        $(c --resolve "$FQDN:446:127.0.0.1" "https://$FQDN:446/vicidial/admin.php") (want 302)"
     echo "443 probe (agents)    $(c --resolve "$FQDN:443:127.0.0.1" "https://$FQDN$PROBE_PATH") (want 200)"
     if [ -n "$LOGIN_FQDN" ]; then
         echo "443 login /           $(c --resolve "$LOGIN_FQDN:443:127.0.0.1" "https://$LOGIN_FQDN/") (want 200)"
