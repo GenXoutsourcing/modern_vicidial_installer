@@ -42,6 +42,21 @@ FQDN=""; LOGIN_FQDN=""; AGENT_URL=""; ADMIN_URL=""; DRY_RUN=0
 usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "ERROR: $*" >&2; exit 1; }
 run() { if [ "$DRY_RUN" = 1 ]; then echo "DRY-RUN: $*" >&2; else "$@"; fi; }
+# firewall-cmd --reload empties the RUNTIME entries of the whitelist ipsets (VB-firewall fills them at runtime only), so
+# until its next cron run whitelisted users would be treated as strangers. Refill at once with the same VB-firewall
+# command lines root's crontab uses (each distinct one once); without a crontab entry, the stock call.
+refill_whitelist() {
+    local vb=/usr/bin/VB-firewall cmds c n=0
+    [ -x "$vb" ] || { echo "NOTE: $vb not found: the whitelist ipsets are not refilled here."; return 0; }
+    cmds="$(crontab -l 2>/dev/null | grep -v '^[[:space:]]*#' | grep -o "$vb[^;|&>]*" | sed 's/[[:space:]]*$//' | sort -u)"
+    [ -n "$cmds" ] || cmds="$vb --white --dynamic --quiet"
+    while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        # shellcheck disable=SC2086  # a crontab command line: word splitting is intended
+        if run $c; then n=$((n+1)); else echo "WARNING: failed: $c (the cron job will retry within a minute)"; fi
+    done <<< "$cmds"
+    [ "$DRY_RUN" = 1 ] || echo "whitelist ipsets refilled after the reload ($n VB-firewall run(s))."
+}
 valid_fqdn() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]]; }
 valid_url() { [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._/-]*(\?[A-Za-z0-9=\&_-]*)?$ ]]; }
 
@@ -202,6 +217,7 @@ do_firewall() {
     r='port=443:proto=tcp:toport=446'
     "${fc[@]}" --zone=public --query-forward-port="$r" >/dev/null 2>&1 || run "${fc[@]}" --zone=public --add-forward-port="$r" >/dev/null
     run firewall-cmd --reload >/dev/null
+    refill_whitelist
     echo "firewall: zone $ZONE (whitelisted) keeps 443; zone public: 443 -> 446 (portal)."
 }
 
@@ -215,6 +231,7 @@ do_rollback_firewall() {
         "${fc[@]}" --delete-zone="$ZONE" >/dev/null
     fi
     firewall-cmd --reload >/dev/null
+    refill_whitelist
     echo "firewall rolled back: no 443 redirect; dynamiclist/whitenets/mgmt reach 443 through zone public's rich rules again."
 }
 

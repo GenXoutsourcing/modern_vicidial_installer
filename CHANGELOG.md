@@ -68,7 +68,7 @@ the sign-in page). Tag releases as `v<version>` on this repo.
   - New `tools/install-agent-lb.sh` (renders the Quintessa agent LB's HAProxy config;
     `--local-portal`, `--login-fqdn <fqdn>` = the login name, a parameter; `--render` needs no
     root), `tools/install-lb-portal.sh` (portal on the LB, firewall zone `genxwl` with 443 -> 446
-    for non-whitelisted IPs, check, rollbacks; with `--login-fqdn` the portal answers on the login name only) and `tools/test-install-agent-lb.sh`.
+    for non-whitelisted IPs, check, rollbacks; with `--login-fqdn` the portal answers on the login name only; the firewall step and its rollback refill the whitelist ipsets with VB-firewall right after the firewalld reload) and `tools/test-install-agent-lb.sh`.
     Runbook for an existing cluster (Quintessa worked example): README, "One-link sign-in".
   - Not run on a server: no real install, and no `php -l` (no PHP on the build PC). Nothing
     reaches an existing box until someone runs the tools there.
