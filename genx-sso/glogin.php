@@ -8,8 +8,10 @@
 # top-level POST (gx_portal=1), so nobody types them twice: see gx_portal_handoff().
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
-# The agent sign-in address (agent=1, a GET that is not the sign-out step) is the portal when this install has one.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['agent'] ?? '') === '1' && !isset($_GET['logout'])
+# When this install has a portal (the cluster's login link), that is the one sign-in page for admins and agents: every
+# GET of this page goes there (expired session, sign-out, a bookmark). This page then only answers the portal's hand-off
+# POST and the campaign picker. The sign-out step below runs first and then goes to the portal too.
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && !isset($_GET['logout'])
     && function_exists('gx_portal_url') && ($gx_pu = gx_portal_url()) !== '') {
     header('Cache-Control: no-store'); header('Location: ' . $gx_pu, true, 302); exit;
 }
@@ -43,7 +45,9 @@ function gx_pc_clear() {
 }
 if (isset($_GET['logout'])) {
     $_SESSION = array(); gx_pc_clear(); session_destroy();
-    header('Location: /vicidial/glogin.php' . (isset($_GET['agent']) ? '?agent=1' : '')); exit;
+    $gx_pu = function_exists('gx_portal_url') ? gx_portal_url() : '';
+    header('Cache-Control: no-store');
+    header('Location: ' . ($gx_pu !== '' ? $gx_pu : '/vicidial/glogin.php' . (isset($_GET['agent']) ? '?agent=1' : ''))); exit;
 }
 # agent=1 = the agent sign-in; anything else is the ADMIN address.
 $via_agent = (($_REQUEST['agent'] ?? '') === '1');

@@ -223,7 +223,8 @@ with a console or second session open on the box.
    GenX sign-in page instead of the browser's password box. Agents see no change yet: **leave out `--portal-url`
    until the portal answers** (after step 5), then **re-run the same command on each box right away** with
    `--portal-url https://login.quintessamarketing.genxcontactcenter.com/` so the plain agent address and "log in
-   again" go to the portal. This is required, not optional: `glogin.php` accepts the portal's hand-off only from the
+   again" go to the portal. From then on the login link is the only sign-in page: `glogin.php` sends every plain visit there, including
+   admin sign-out and an expired session. This is required, not optional: `glogin.php` accepts the portal's hand-off only from the
    URL in `/etc/genx/portal-url`; without it the login link ends on "Please try again." and asks for the password again.
 4. **Portal on the LB.** The LB is a role-installed Web box whose Apache was stopped, disabled and masked when it was
    converted to HAProxy. Update the repo checkout on the LB, then, with HAProxy still running as is:

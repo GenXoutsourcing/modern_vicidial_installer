@@ -73,7 +73,9 @@ smoke() {
     c1="$(code -H "Host: $host" https://127.0.0.1/vicidial/glogin.php)"
     c2="$(code -H "Host: $host" -H 'Accept: text/html' https://127.0.0.1/vicidial/admin.php)"
     c3="$(code -H "Host: $host" https://127.0.0.1/vicidial/admin.php)"
-    echo "glogin.php                    $c1 (want 200)"; [ "$c1" = 200 ] || rc=1
+    # With a portal URL the sign-in page itself sends every GET to the portal (302); without one it is the form (200).
+    local w1=200; [ -s "$PORTAL_FILE" ] && w1=302
+    echo "glogin.php                    $c1 (want $w1)"; [ "$c1" = "$w1" ] || rc=1
     echo "admin.php, browser, no session $c2 (want 302 to glogin.php)"; [ "$c2" = 302 ] || rc=1
     echo "admin.php, no Accept header    $c3 (want 401: stock Basic auth for API clients/scripts)"; [ "$c3" = 401 ] || rc=1
     return "$rc"
