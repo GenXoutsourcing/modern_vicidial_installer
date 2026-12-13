@@ -1333,17 +1333,9 @@ copy_asset firewall.zip
 copy_asset aggregate
 copy_asset VB-firewall
 
-# Apache must traverse both directories even when the caller uses umask 077.
-install -d -m 0755 /var/www/vhosts /var/www/vhosts/dynportal
-cp -f /home/dynportal.zip /var/www/vhosts/dynportal/
-cp -f /home/firewall.zip /etc/firewalld/
-cd /var/www/vhosts/dynportal/
-unzip -o dynportal.zip
-chmod -R 755 *
-chown -R apache:apache *
+bash "$SCRIPT_DIR/tools/install-dynportal.sh" /home/dynportal.zip /var/www/vhosts/dynportal
 configure_dynportal_defaults
-cd etc/httpd/conf.d/
-cp -f viciportal.conf /etc/httpd/conf.d/
+cp -f /home/firewall.zip /etc/firewalld/
 cd /etc/firewalld/
 unzip -o firewall.zip
 cd zones/
