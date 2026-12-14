@@ -43,6 +43,31 @@ copy_asset() {
     cp -f "$ASSET_DIR/$asset_name" "$destination"
 }
 
+# Start httpd only once the network is fully up. On AlmaLinux 9.9 httpd was
+# starting ~2.6 s into boot (after network.target, before network-online.target)
+# and port 443 then served the ssl.conf _default_ self-signed localhost.crt
+# instead of the Let's Encrypt vhost, until a graceful/restart. Idempotent:
+# rewrites the drop-in and reloads systemd only when the content differs.
+install_httpd_network_online_dropin() {
+    local dir=/etc/systemd/system/httpd.service.d
+    local file=$dir/10-network-online.conf
+    local want
+    want=$(printf '%s\n' \
+        '# Managed by modern_vicidial_installer: start httpd after the network is up' \
+        '[Unit]' \
+        'Wants=network-online.target' \
+        'After=network-online.target')
+    if [ -f "$file" ] && [ "$(cat "$file")" = "$want" ]; then
+        echo "httpd network-online drop-in already in place."
+        return 0
+    fi
+    install -d -m 0755 "$dir"
+    printf '%s\n' "$want" > "$file"
+    chmod 0644 "$file"
+    systemctl daemon-reload
+    echo "Installed $file (httpd now starts after network-online.target)."
+}
+
 echo "Getting Machine info - No hostname? Enter the IP Address"
 echo "**************************************************************************"
 prompt hostname "Enter the hostname:" "$hostname"
@@ -111,6 +136,7 @@ yum install libsrtp-devel ftp vsftpd -y
 sudo sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config
 
 yum in -y sqlite-devel httpd mod_ssl nano chkconfig htop atop mytop iftop
+install_httpd_network_online_dropin
 yum in -y libedit-devel uuid* libxml2* speex-devel speex* postfix dovecot s-nail roundcubemail inxi
 dnf install -y mariadb-server mariadb
 
