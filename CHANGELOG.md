@@ -15,15 +15,16 @@ the sign-in page). Tag releases as `v<version>` on this repo.
   443 served Apache's self-signed `localhost.crt` (the ssl.conf
   `_default_:443` vhost) instead of the Let's Encrypt vhost, until an
   `apachectl graceful`. httpd was starting about 2.6 s into boot, before
-  `network-online.target`. The role installer now writes
+  `network-online.target`. The installers now write
   `/etc/systemd/system/httpd.service.d/10-network-online.conf`
-  (`Wants=`/`After=network-online.target`) and runs `systemctl
+  (`Wants=`/`After=network-online.target`) and run `systemctl
   daemon-reload`, for every role (all of them install and enable httpd).
   It is idempotent: an unchanged drop-in is left alone. Verified by hand on
   one 9.9 express box (httpd at about 12.9 s, LE cert served after a clean
   reboot). Existing boxes are unchanged until the installer is re-run, or
   the drop-in is added by hand. The legacy `vicidial_alma9_installer.sh`
-  and `vicidial-main-82.sh` have the same gap and are not changed here.
+  and `vicidial-main-82.sh` get the same helper, called right after their
+  httpd install.
 - **DynPortal (port 446) security hardening**, ported from the GenX Switch V1
   login review (`assets/dynportal.zip`, `assets/firewall.zip`,
   `viciportal-ssl.conf`, new `tools/install-dynportal.sh` used by the role,
