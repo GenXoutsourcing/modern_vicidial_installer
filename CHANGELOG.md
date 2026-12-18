@@ -11,6 +11,36 @@ the sign-in page). Tag releases as `v<version>` on this repo.
 
 ## Unreleased
 
+- **Local ViciPhone 3 instead of the hosted phone.** The hosted
+  `phone.viciphone.com` phone (1.0-rc1, SIP.js 0.7.8) sends no BYE and no
+  un-REGISTER when the agent tab closes or reloads, which leaves orphan
+  conference legs on the dialers. The repo now carries `viciphone3/`
+  (upstream ViciPhone v3.0, SIP.js 0.20.1, AGPL-3, plus the GenX teardown
+  patch; see `viciphone3/README.md`). The role installer copies it to
+  `/var/www/html/agc/viciphone3/` on every web role and sets
+  `system_settings.webphone_url` to
+  `https://<web FQDN>/agc/viciphone3/viciphone.php` when the value is unset
+  or still the hosted default; any other value is kept. Set `WEBPHONE_URL`
+  to the load-balancer URL when agents come in through one. A primary with
+  no web role keeps the hosted phone until a web box joins.
+  `vicidial-enable-webrtc.sh` follows the same rule and no longer
+  overwrites an operator's URL. Running on the Quintessa cluster since
+  2026-12-13 (login, reload and tab-close checked by hand); the installer
+  path itself has not been run on a fresh box yet.
+- **Frozen webphone leg watcher on dialers** (`tools/genx-orphan-legs.sh`,
+  `/etc/cron.d/genx-orphan-legs`, every 2 minutes). It looks for webphone
+  legs with no RTP received over 45 s and older than 5 minutes whose agent
+  is not live on that server (or that are a duplicate of a working leg).
+  It only logs to `/var/log/genx-orphan-legs.log` until
+  `/etc/genx-orphan-legs.enforce` exists; the installer never creates that
+  file. Agents whose `vicidial_live_agents` row is older than 120 s count
+  as not live (stock VICIdial keeps a PAUSED row for a vanished agent until
+  the nightly reset). The hang-up path has not been exercised on a live
+  cluster yet.
+- **WEBRTC template `qualifyfreq` 600 → 30**, so a webphone that vanishes is
+  marked UNREACHABLE in about 30 s instead of 10 minutes. New installs get
+  it; a re-run on the primary DB updates the template, and the dialers pick
+  it up at their next conf rebuild (`servers.rebuild_conf_files='Y'`).
 - **httpd waits for the network at boot (AlmaLinux 9.9).** After a reboot,
   443 served Apache's self-signed `localhost.crt` (the ssl.conf
   `_default_:443` vhost) instead of the Let's Encrypt vhost, until an

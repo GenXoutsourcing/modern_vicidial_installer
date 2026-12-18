@@ -168,7 +168,13 @@ fi
 if [ "$CLUSTER_JOIN" != "yes" ]; then
 
 echo "Add DOMAINAME system_settings webphone_url"
-"${MYSQL[@]}" -e "use $VICIDIAL_DB_NAME; update system_settings set webphone_url='https://phone.viciphone.com/viciphone.php';"
+# Prefer the local ViciPhone 3 when this box serves it (role installer,
+# install_local_viciphone); otherwise the hosted phone. An operator's own URL is kept.
+if [ -f /var/www/html/agc/viciphone3/viciphone.php ]; then
+	"${MYSQL[@]}" -e "use $VICIDIAL_DB_NAME; update system_settings set webphone_url='${WEBPHONE_URL:-https://$DOMAINNAME/agc/viciphone3/viciphone.php}' where webphone_url is null or webphone_url in ('', 'X', 'https://phone.viciphone.com/viciphone.php');"
+else
+	"${MYSQL[@]}" -e "use $VICIDIAL_DB_NAME; update system_settings set webphone_url='https://phone.viciphone.com/viciphone.php' where webphone_url is null or webphone_url in ('', 'X');"
+fi
 
 echo "update the SIP_generic"
 "${MYSQL[@]}" -e "use $VICIDIAL_DB_NAME; update vicidial_conf_templates set template_contents='type=friend
@@ -178,7 +184,7 @@ host=dynamic
 trustrpid=yes 
 sendrpid=no 
 qualify=yes 
-qualifyfreq=600 
+qualifyfreq=30 
 transport=ws,wss,udp
 encryption=yes
 avpf=yes
