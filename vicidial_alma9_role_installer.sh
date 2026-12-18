@@ -735,7 +735,11 @@ join_update_cluster_settings() {
             store_dir=$(openssl rand -hex 15)
             "${MYSQL[@]}" "$VICIDIAL_DB_NAME" -e "UPDATE system_settings SET sounds_web_directory='${store_dir}' WHERE sounds_web_directory IS NULL OR sounds_web_directory='';"
         fi
-        "${MYSQL[@]}" "$VICIDIAL_DB_NAME" -e "UPDATE system_settings SET webphone_url='https://phone.viciphone.com/viciphone.php' WHERE webphone_url IS NULL OR webphone_url IN ('', 'X');"
+        # Local ViciPhone 3 (install_local_viciphone). Only an unset value or
+        # the hosted default is replaced, so an operator's own URL (or the
+        # one an earlier web join set) survives. Behind a load balancer set
+        # WEBPHONE_URL to the LB host.
+        "${MYSQL[@]}" "$VICIDIAL_DB_NAME" -e "UPDATE system_settings SET webphone_url='$(local_webphone_url)' WHERE webphone_url IS NULL OR webphone_url IN ('', 'X', '${HOSTED_WEBPHONE_URL}');"
         if [ "$INSTALL_GENX_UI" = "yes" ]; then
             # A role-split cluster's DB-only primary leaves the 6666 forced
             # first-login change unarmed (no GenX there — see the bootstrap
@@ -908,6 +912,52 @@ copy_asset() {
         exit 1
     fi
     cp -f "$ASSET_DIR/$asset_name" "$destination"
+}
+
+# Local ViciPhone 3 (viciphone3/ in this repo: upstream ViciPhone v3.0, SIP.js
+# 0.20.1, AGPL-3, plus the GenX teardown patch that sends BYE and un-REGISTER
+# when the agent tab closes or reloads). The hosted phone.viciphone.com copy
+# (1.0-rc1, SIP.js 0.7.8) does neither, which leaves orphan conference legs.
+# Web roles serve it at /agc/viciphone3/. Rerun-safe: files are overwritten.
+VICIPHONE3_WEB_DIR=/var/www/html/agc/viciphone3
+HOSTED_WEBPHONE_URL='https://phone.viciphone.com/viciphone.php'
+install_local_viciphone() {
+    local src="$SCRIPT_DIR/viciphone3"
+    if [ ! -f "$src/viciphone.php" ] || [ ! -f "$src/js/vici_phone.js" ]; then
+        echo "ERROR: Missing local ViciPhone tree: $src"
+        exit 1
+    fi
+    mkdir -p "$VICIPHONE3_WEB_DIR"
+    cp -rf "$src/." "$VICIPHONE3_WEB_DIR/"
+    chown -R apache:apache "$VICIPHONE3_WEB_DIR"
+    find "$VICIPHONE3_WEB_DIR" -type d -exec chmod 755 {} \;
+    find "$VICIPHONE3_WEB_DIR" -type f -exec chmod 644 {} \;
+    echo "Local ViciPhone 3 installed at $VICIPHONE3_WEB_DIR"
+}
+
+# The cluster-wide webphone URL for a web role. WEBPHONE_URL overrides it:
+# set that to the load-balancer host when agents reach the web boxes through
+# one (every web box behind it must then carry /agc/viciphone3/).
+local_webphone_url() {
+    if [ -n "${WEBPHONE_URL:-}" ]; then
+        printf '%s' "$WEBPHONE_URL"
+    else
+        printf 'https://%s/agc/viciphone3/viciphone.php' "${DOMAINNAME:-$hostname}"
+    fi
+}
+
+# Frozen webphone legs (tools/genx-orphan-legs.sh): every 2 minutes on each
+# dialer. Dry-run (log only, /var/log/genx-orphan-legs.log) until
+# /etc/genx-orphan-legs.enforce exists; the installer never creates that file.
+install_orphan_legs_cron() {
+    install -m 755 "$SCRIPT_DIR/tools/genx-orphan-legs.sh" /usr/local/sbin/genx-orphan-legs.sh
+    cat > /etc/cron.d/genx-orphan-legs <<'CRON'
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+*/2 * * * * root /usr/local/sbin/genx-orphan-legs.sh
+CRON
+    chmod 644 /etc/cron.d/genx-orphan-legs
+    echo "genx-orphan-legs cron installed (dry-run; touch /etc/genx-orphan-legs.enforce to enforce)"
 }
 
 fix_astguiclient_conf_permissions() {
@@ -1329,7 +1379,7 @@ host=dynamic
 trustrpid=yes
 sendrpid=no
 qualify=yes
-qualifyfreq=600
+qualifyfreq=30
 transport=ws,wss,udp
 encryption=yes
 avpf=yes
@@ -3191,6 +3241,14 @@ if [ "$ROLE_WEB" = "yes" ] && [ "${GENX_SSO:-no}" = "yes" ]; then
     fi
 fi
 
+# Local webphone on web roles; frozen-leg watcher on dialers.
+if [ "$ROLE_WEB" = "yes" ]; then
+    install_local_viciphone
+fi
+if [ "$ROLE_TELEPHONY" = "yes" ]; then
+    install_orphan_legs_cron
+fi
+
 apply_external_ip_settings
 
 register_selected_vicibox_roles
@@ -3252,7 +3310,15 @@ if [ "$CLUSTER_JOIN" != "yes" ] && { [ "$ROLE_TELEPHONY" = "yes" ] || [ "$ROLE_W
     # telephony servers fetch central sounds over https, and the Let's Encrypt
     # cert is issued for $DOMAINNAME — pointing this at the (often internal)
     # $hostname breaks TLS validation for the whole cluster's sound sync.
-    "${MYSQL[@]}" -e "use $VICIDIAL_DB_NAME; update system_settings set webphone_url='https://phone.viciphone.com/viciphone.php', sounds_web_server='https://${DOMAINNAME:-$hostname}', sounds_central_control_active='1';"
+    "${MYSQL[@]}" -e "use $VICIDIAL_DB_NAME; update system_settings set sounds_web_server='https://${DOMAINNAME:-$hostname}', sounds_central_control_active='1';"
+    # Webphone: a web role serves the local ViciPhone 3; a primary with no web
+    # role has no local copy, so it keeps the hosted phone until a web box
+    # joins (join_update_cluster_settings). An operator's own URL is kept.
+    if [ "$ROLE_WEB" = "yes" ]; then
+        "${MYSQL[@]}" -e "use $VICIDIAL_DB_NAME; update system_settings set webphone_url='$(local_webphone_url)' where webphone_url is null or webphone_url in ('', 'X', '${HOSTED_WEBPHONE_URL}');"
+    else
+        "${MYSQL[@]}" -e "use $VICIDIAL_DB_NAME; update system_settings set webphone_url='${HOSTED_WEBPHONE_URL}' where webphone_url is null or webphone_url in ('', 'X');"
+    fi
 fi
 # Voicemail must live on a box that runs Asterisk: a non-telephony primary
 # (DB+Web combo) leaves it unset so the first telephony join claims it.

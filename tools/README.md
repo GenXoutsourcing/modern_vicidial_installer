@@ -87,3 +87,14 @@ bash tools/test-install-agent-lb.sh
   image loads only once the IP really reaches the agent boxes.
 - Role installer settings: `GENX_LB_PRIVATE_IP` (agent boxes: trusted LB IPs), `GENX_PUBLIC_HOST`,
   `GENX_PORTAL_AGENT_URL`, `GENX_PORTAL_ADMIN_URL`, `GENX_SSO` (default `no`), `GENX_PORTAL_URL`.
+
+## genx-orphan-legs.sh
+
+Installed by the role installer on telephony roles as
+`/usr/local/sbin/genx-orphan-legs.sh` with `/etc/cron.d/genx-orphan-legs`
+(every 2 minutes). Logs frozen agent webphone legs (no RTP received for 45 s,
+leg older than 5 minutes, agent not live on that server) to
+`/var/log/genx-orphan-legs.log`. Dry-run by default: it hangs legs up only
+when `/etc/genx-orphan-legs.enforce` exists. A frozen leg that is a live
+agent's only leg is never hung up; it is logged once as `ALERT`. Remove the
+cron file to turn it off.
